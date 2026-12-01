@@ -76,6 +76,7 @@ async def post_event(
         None,
         lang,
         first=True,
+        client=client,
         content=content,
         view=SignupView(lang, event["compo"]),
         allowed_mentions=mentions,

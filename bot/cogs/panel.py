@@ -516,6 +516,7 @@ class Panel(commands.Cog):
                     signups,
                     classes,
                     lang,
+                    client=self.bot,
                     view=SignupView(lang, event["compo"]),
                 )
                 events_done += 1

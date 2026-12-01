@@ -48,7 +48,8 @@ All notable changes to Kisk are documented here. The format follows
 
 - **The event post is a seat chart.** The main sign-up post now shows its
   party as a picture instead of text lists: one column per role with a pill
-  for every seat (the member's class icon and name), dotted heart pills for
+  for every seat (the member's profile picture with their class as a badge,
+  their name, and the character they are bringing), dotted heart pills for
   open seats, and the waitlist underneath in calling order. Title, start
   time (still in each viewer's timezone), "Still looking for" and the
   buttons stay as they were. A cancelled or completed post, a siege split
@@ -64,9 +65,9 @@ All notable changes to Kisk are documented here. The format follows
   a heart for open seats, the waitlist underneath in calling order, and a
   pink ring around the picked member. Needs Pillow (added to
   `requirements.txt`); without it, for a siege-sized party, or if drawing
-  fails, the panel shows the same queue as a text card by role. Names are
-  drawn with the built-in font: fancy Unicode letters are folded to plain
-  ones, accents are dropped, and emoji in a name are left out.
+  fails, the panel shows the same queue as a text card by role. Text is
+  drawn in Fredoka (bundled, SIL Open Font License): fancy Unicode letters
+  are folded to plain ones and emoji in a name are left out.
 - **A pink, kawaii look.** Every embed now takes its colour from one pastel
   palette (`bot/theme.py`): pink by default, mint for a full party, berry for
   cancelled, butter for completed. Embeds are signed "Kawaii Kisk ♡" with a

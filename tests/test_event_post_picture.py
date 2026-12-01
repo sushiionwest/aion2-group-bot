@@ -315,3 +315,77 @@ def test_a_first_sign_up_still_gets_its_confirmation(tmp_path, monkeypatch):
     interaction = run_world(tmp_path, monkeypatch, scenario)
     assert interaction.response.edits == []
     assert "you're in as" in interaction.response.private[0]
+
+
+# ----- Profile pictures -----
+
+
+class _Asset:
+    def __init__(self, key, data=b"png-bytes", fail=False, slow=False):
+        self.key, self.data, self.fail, self.slow, self.reads = key, data, fail, slow, 0
+
+    def replace(self, **_kwargs):
+        return self
+
+    async def read(self):
+        self.reads += 1
+        if self.slow:
+            await asyncio.sleep(5)
+        if self.fail:
+            raise _forbidden()
+        return self.data
+
+
+def _client(assets: dict):
+    members = {uid: SimpleNamespace(display_avatar=a) for uid, a in assets.items()}
+    guild = SimpleNamespace(get_member=members.get)
+    return SimpleNamespace(get_guild=lambda _id: guild)
+
+
+def test_pictures_are_fetched_once_and_then_remembered(monkeypatch):
+    monkeypatch.setattr(views_common, "_AVATARS", {})
+    asset = _Asset("avatar-10")
+    client = _client({10: asset})
+
+    async def go():
+        first = await views_common.fetch_avatars(client, 1, [10, 11])
+        second = await views_common.fetch_avatars(client, 1, [10])
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert first == {10: b"png-bytes"}  # 11 is not in the server any more
+    assert second == first and asset.reads == 1
+
+
+def test_a_failed_or_slow_picture_is_just_left_out(monkeypatch):
+    monkeypatch.setattr(views_common, "_AVATARS", {})
+    monkeypatch.setattr(views_common, "AVATAR_BUDGET_S", 0.05)
+    client = _client(
+        {10: _Asset("a"), 11: _Asset("b", fail=True), 12: _Asset("c", slow=True)}
+    )
+    found = asyncio.run(views_common.fetch_avatars(client, 1, [10, 11, 12]))
+    assert found == {10: b"png-bytes"}
+
+
+def test_no_client_or_unknown_server_means_no_pictures():
+    assert asyncio.run(views_common.fetch_avatars(None, 1, [10])) == {}
+    nowhere = SimpleNamespace(get_guild=lambda _id: None)
+    assert asyncio.run(views_common.fetch_avatars(nowhere, 1, [10])) == {}
+
+
+def test_the_post_hands_the_pictures_to_the_chart(monkeypatch):
+    monkeypatch.setattr(views_common, "_AVATARS", {})
+    seen = {}
+    real = seatchart.render
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(views_common.seatchart, "render", spy)
+    client = _client({10: _Asset("avatar-10", data=b"not really a png")})
+    preferred, _text = asyncio.run(
+        event_post({**EVENT, "guild_id": 1}, ROSTER, {}, "en", client=client)
+    )
+    assert seen["avatars"] == {10: b"not really a png"}
+    assert len(preferred["attachments"]) == 1  # a bad picture never stops the post

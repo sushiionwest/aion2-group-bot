@@ -19,6 +19,49 @@ log = logging.getLogger(__name__)
 # count: more than the admin panel, since players look for their own place.
 POST_WAITLIST = 20
 
+# Profile pictures already downloaded, by Discord's own key for the image (it
+# changes when a member changes their picture). Small images, bounded count.
+_AVATARS: dict[str, bytes] = {}
+AVATAR_CACHE_SIZE = 600
+# How long a post waits for pictures it has not seen yet. Whatever is missing
+# when it runs out is drawn as initials this once and is cached for next time.
+AVATAR_BUDGET_S = 1.5
+
+
+async def fetch_avatars(client, guild_id: int, user_ids: list) -> dict:
+    """Profile pictures (image bytes) of the members among `user_ids`.
+
+    Best effort: a member who left, a failed download or a slow one is simply
+    absent from the result, and their seat shows initials instead.
+    """
+    guild = client.get_guild(guild_id) if client is not None else None
+    if guild is None:
+        return {}
+    found: dict[int, bytes] = {}
+
+    async def one(user_id: int) -> None:
+        member = guild.get_member(user_id)
+        if member is None:
+            return
+        asset = member.display_avatar.replace(size=128, format="png")
+        if asset.key not in _AVATARS:
+            data = await asset.read()
+            while len(_AVATARS) >= AVATAR_CACHE_SIZE:
+                _AVATARS.pop(next(iter(_AVATARS)))
+            _AVATARS[asset.key] = data
+        found[user_id] = _AVATARS[asset.key]
+
+    tasks = [asyncio.ensure_future(one(user_id)) for user_id in user_ids]
+    if not tasks:
+        return found
+    _done, pending = await asyncio.wait(tasks, timeout=AVATAR_BUDGET_S)
+    for task in pending:
+        task.cancel()
+    # Read every result so a failed download is not reported as unretrieved.
+    await asyncio.gather(*tasks, return_exceptions=True)
+    return found
+
+
 # One lock per event message. Joining, leaving, switching roles, answering the
 # check-in and the timed seat hand-over each read the party, change the
 # database and compare the result across several awaits; taking this lock
@@ -47,7 +90,9 @@ def seat_details(signups: list, classes: dict | None = None) -> tuple[dict, dict
     return badges, characters
 
 
-def _draw_event(event, signups: list, classes: dict, lang: str) -> bytes:
+def _draw_event(
+    event, signups: list, classes: dict, lang: str, avatars: dict | None = None
+) -> bytes:
     """The party and waitlist of an event as a seat chart (PNG bytes)."""
     labels = {role: seat_label(role, event["compo"]) for role in ROLES}
     labels.update(
@@ -67,6 +112,7 @@ def _draw_event(event, signups: list, classes: dict, lang: str) -> bytes:
         labels,
         classes=badges,
         characters=characters,
+        avatars=avatars,
         max_waitlist=POST_WAITLIST,
     )
 
@@ -90,7 +136,13 @@ def _wants_picture(event, signups: list) -> bool:
 
 
 async def event_post(
-    event, signups: list, classes: dict | None, lang: str, *, first: bool = False
+    event,
+    signups: list,
+    classes: dict | None,
+    lang: str,
+    *,
+    first: bool = False,
+    client=None,
 ) -> tuple[dict, dict | None]:
     """The event post as message kwargs: `(preferred, text_fallback)`.
 
@@ -101,6 +153,7 @@ async def event_post(
     `first` is for the message that creates the post (`send`, which takes
     `file`). Every later redraw is an edit and always passes `attachments`:
     an edit that left it out would strand the previous picture on the post.
+    With `client`, seats show the members' profile pictures.
     """
     classes = classes or {}
     text = {"embed": build_event_embed(event, signups, classes, lang)}
@@ -110,9 +163,12 @@ async def event_post(
     picture = None
     if _wants_picture(event, signups):
         try:
+            avatars = await fetch_avatars(
+                client, event["guild_id"], [s["user_id"] for s in signups]
+            )
             # Drawing is CPU work: keep it off the event loop.
             picture = await asyncio.to_thread(
-                _draw_event, event, signups, classes, lang
+                _draw_event, event, signups, classes, lang, avatars
             )
         except Exception:
             log.warning("Seat chart unavailable, posting the text lists", exc_info=True)
@@ -143,6 +199,7 @@ async def deliver_event_post(
     lang: str,
     *,
     first: bool = False,
+    client=None,
     **extra,
 ):
     """Sends or edits the event post through `action`, picture first.
@@ -153,7 +210,9 @@ async def deliver_event_post(
     in that channel, an upload error), the same call is made again with the
     text lists: a sign-up must never fail because of the picture.
     """
-    preferred, text = await event_post(event, signups, classes, lang, first=first)
+    preferred, text = await event_post(
+        event, signups, classes, lang, first=first, client=client
+    )
     try:
         return await action(**preferred, **extra)
     except discord.HTTPException:
@@ -181,7 +240,7 @@ async def refresh_event_message(client, event) -> list:
     if channel is None:
         channel = await client.fetch_channel(event["channel_id"])
     message = channel.get_partial_message(event["message_id"])
-    await deliver_event_post(message.edit, event, signups, classes, lang)
+    await deliver_event_post(message.edit, event, signups, classes, lang, client=client)
     return signups
 
 

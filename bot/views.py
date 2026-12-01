@@ -608,6 +608,7 @@ class SignupView(ViewErrorMixin, discord.ui.View):
             signups,
             classes,
             lang,
+            client=interaction.client,
             view=view,
         )
         return signups

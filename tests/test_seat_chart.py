@@ -24,7 +24,7 @@ LABELS = {
     "more": "+{n} more waiting",
 }
 ROSE = (212, 83, 126)  # the ring around the picked player
-BACKGROUND = (251, 234, 240)
+BACKGROUND = seatchart.BG_TOP  # the top of the backdrop's soft gradient
 
 
 def s(user_id, role, name=None):
@@ -64,7 +64,10 @@ def test_it_is_a_png_of_the_panel_width():
     image = Image.open(io.BytesIO(png))
     assert image.width == seatchart.WIDTH
     assert 300 <= image.height <= 800
-    assert image.convert("RGB").getpixel((2, 2)) == BACKGROUND
+    corner = image.convert("RGB").getpixel((2, 2))
+    assert all(
+        abs(got - want) <= 3 for got, want in zip(corner, BACKGROUND, strict=True)
+    )
 
 
 def test_the_picked_player_gets_a_ring():
@@ -117,11 +120,66 @@ def test_fancy_letters_are_folded_and_undrawable_ones_dropped():
     assert seatchart._clean("  spaced   out  ") == "spaced out"
 
 
-def test_accents_are_dropped_but_the_letter_stays():
-    # The built-in font is plain Latin; "Jos" would be worse than "Jose".
-    assert seatchart._clean("José Müller") == "Jose Muller"
-    assert seatchart._clean("Søren Weiß") == "Soren Weiss"
-    assert seatchart._clean("placés") == "places"
+def test_the_rounded_font_ships_with_its_licence():
+    assert seatchart.FONT_FILE.is_file()
+    licence = (seatchart.FONT_FILE.parent / "OFL.txt").read_text()
+    assert "SIL Open Font License" in licence
+    assert seatchart._font(30).getname()[0] == "Fredoka"
+
+
+def test_accented_names_are_drawn_as_written():
+    assert seatchart._clean("José Müller") == "José Müller"
+    assert seatchart._clean("Søren Weiß") == "Søren Weiß"
+
+
+def test_without_the_font_file_accents_are_dropped_but_the_letter_stays(monkeypatch):
+    # Pillow's built-in font is plain Latin; "Jos" would be worse than "Jose".
+    monkeypatch.setattr(seatchart, "FONT_FILE", seatchart.FONT_FILE / "missing")
+    seatchart._font.cache_clear()
+    seatchart._drawable.cache_clear()
+    try:
+        assert seatchart._clean("José Müller") == "Jose Muller"
+        assert seatchart._clean("Søren Weiß") == "Soren Weiss"
+        image = draw(signups=[s(10, "tank", "José")])
+        assert image.width == seatchart.WIDTH
+    finally:
+        monkeypatch.undo()
+        seatchart._font.cache_clear()
+        seatchart._drawable.cache_clear()
+
+
+def _photo(colour) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (128, 128), colour).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_a_profile_picture_replaces_the_initials():
+    teal = (20, 160, 150)
+    plain = draw()
+    with_photo = Image.open(
+        io.BytesIO(
+            seatchart.render(
+                "Krao run",
+                COMPO_STANDARD,
+                5,
+                TRIO,
+                None,
+                LABELS,
+                avatars={10: _photo(teal)},
+            )
+        )
+    ).convert("RGB")
+    assert count(plain, teal) == 0
+    assert count(with_photo, teal) > 400  # a circle of it on Seia's seat
+
+
+def test_an_unreadable_picture_falls_back_to_initials():
+    broken = seatchart.render(
+        "Krao run", COMPO_STANDARD, 5, TRIO, None, LABELS, avatars={10: b"not a png"}
+    )
+    plain = seatchart.render("Krao run", COMPO_STANDARD, 5, TRIO, None, LABELS)
+    assert broken == plain
 
 
 def test_initials_come_from_the_readable_part_of_a_name():
