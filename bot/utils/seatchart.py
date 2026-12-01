@@ -30,6 +30,8 @@ PILL_H = 68
 # 400 px in an embed, less on a phone), so these are large on purpose: a name
 # drawn at 30 reads at roughly 13 px there.
 T_TITLE, T_HEAD, T_NAME, T_NOTE, T_OPEN, T_INITIALS = 42, 32, 30, 26, 26, 24
+# A seat that also names the character: Discord name above, character below.
+T_NAME_SMALL, T_CHARACTER = 26, 21
 # The waitlist and a party without role seats use two wide columns, which
 # leaves room for the position, the name and the role icon.
 WIDE_COLUMNS = 2
@@ -255,12 +257,21 @@ class _Canvas:
 
 
 def _seat(
-    canvas, box, signup, picked: bool, prefix: str = "", role_icon=None, badge=None
+    canvas,
+    box,
+    signup,
+    picked: bool,
+    prefix: str = "",
+    role_icon=None,
+    badge=None,
+    character: str | None = None,
 ):
     """One taken seat: a round badge, the name, and a ring when picked.
 
     The badge is the member's class icon when `badge` names one, and their
-    initials on a pastel circle otherwise.
+    initials on a pastel circle otherwise. `character` is the character they
+    are bringing; when it is not simply their Discord name it is printed
+    under it, since that is the name a raid leader invites in game.
     """
     x0, y0, x1, y1 = box
     canvas.pill(box, fill=WHITE)
@@ -284,8 +295,16 @@ def _seat(
         canvas.icon(role_icon, x1 - 34, cy, 36)
         right = x1 - 60
     left = x0 + PILL_H + 2
-    label = _fit(prefix + name, _font(T_NAME), (right - left) * SCALE)
-    canvas.text((left, cy), label, T_NAME, INK, bold=picked)
+    room = (right - left) * SCALE
+    character = _clean(character or "")
+    if character and character.casefold() != name.casefold():
+        label = _fit(prefix + name, _font(T_NAME_SMALL), room)
+        canvas.text((left, cy - 12), label, T_NAME_SMALL, INK, bold=picked)
+        below = _fit(character, _font(T_CHARACTER), room)
+        canvas.text((left, cy + 16), below, T_CHARACTER, INK_SOFT)
+    else:
+        label = _fit(prefix + name, _font(T_NAME), room)
+        canvas.text((left, cy), label, T_NAME, INK, bold=picked)
 
 
 def _open_seat(canvas, box, label: str):
@@ -306,6 +325,7 @@ def render(
     labels: dict,
     *,
     classes: dict | None = None,
+    characters: dict | None = None,
     max_waitlist: int = MAX_WAITLIST,
 ) -> bytes:
     """The seat chart as PNG bytes.
@@ -316,13 +336,18 @@ def render(
 
     `title=None` leaves the title row out, for the event post, whose embed
     already carries the name. `classes` maps a user id to their class, drawn
-    as the badge on their seat. `max_waitlist` is how many waiting members
-    are drawn before the rest become a count.
+    as the badge on their seat, and `characters` to the character they are
+    bringing, printed under their name. `max_waitlist` is how many waiting
+    members are drawn before the rest become a count.
     """
     classes = classes or {}
+    characters = characters or {}
 
-    def badge(s):
-        return class_icon(classes.get(s["user_id"]))
+    def extras(s) -> dict:
+        return {
+            "badge": class_icon(classes.get(s["user_id"])),
+            "character": characters.get(s["user_id"]),
+        }
 
     party, waitlist = assign(compo, size, signups)
     slots = role_slots(compo, size)
@@ -384,7 +409,7 @@ def render(
                 seat = box(col, row, top + column_head)
                 if row < len(members):
                     s = members[row]
-                    _seat(canvas, seat, s, s["user_id"] == selected, badge=badge(s))
+                    _seat(canvas, seat, s, s["user_id"] == selected, **extras(s))
                 else:
                     _open_seat(canvas, seat, labels["open"])
     else:
@@ -405,7 +430,7 @@ def render(
                     s,
                     s["user_id"] == selected,
                     role_icon=s["role"],
-                    badge=badge(s),
+                    **extras(s),
                 )
             elif index == len(party) and open_seats:
                 _open_seat(canvas, seat, f"{open_seats} {labels['open']}")
@@ -431,7 +456,7 @@ def render(
                 s["user_id"] == selected,
                 prefix=f"{index + 1} · ",
                 role_icon=s["role"],
-                badge=badge(s),
+                **extras(s),
             )
         if len(waitlist) > max_waitlist:
             more = labels["more"].format(n=len(waitlist) - max_waitlist)

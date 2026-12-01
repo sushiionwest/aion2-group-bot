@@ -26,6 +26,27 @@ POST_WAITLIST = 20
 EVENT_LOCKS: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
+def seat_details(signups: list, classes: dict | None = None) -> tuple[dict, dict]:
+    """What the seat chart prints beside each member: `(classes, characters)`.
+
+    The class is that of the character they are bringing, else of their main
+    (`classes`, from `get_main_classes`); the character is the one picked for
+    this event, when there is one. Rows without those columns are fine.
+    """
+    classes = classes or {}
+    badges, characters = {}, {}
+    for s in signups:
+        details = {}
+        for key in ("char_class", "char_name"):
+            try:
+                details[key] = s[key]
+            except (KeyError, IndexError):
+                details[key] = None
+        badges[s["user_id"]] = details["char_class"] or classes.get(s["user_id"])
+        characters[s["user_id"]] = details["char_name"]
+    return badges, characters
+
+
 def _draw_event(event, signups: list, classes: dict, lang: str) -> bytes:
     """The party and waitlist of an event as a seat chart (PNG bytes)."""
     labels = {role: seat_label(role, event["compo"]) for role in ROLES}
@@ -36,13 +57,7 @@ def _draw_event(event, signups: list, classes: dict, lang: str) -> bytes:
         seated=i18n.t("signup.chart_seated", lang),
         more=i18n.t("signup.chart_more", lang),
     )
-    badges = {}
-    for s in signups:
-        try:
-            own = s["char_class"]
-        except (KeyError, IndexError):
-            own = None
-        badges[s["user_id"]] = own or classes.get(s["user_id"])
+    badges, characters = seat_details(signups, classes)
     return seatchart.render(
         None,
         event["compo"],
@@ -51,6 +66,7 @@ def _draw_event(event, signups: list, classes: dict, lang: str) -> bytes:
         None,
         labels,
         classes=badges,
+        characters=characters,
         max_waitlist=POST_WAITLIST,
     )
 

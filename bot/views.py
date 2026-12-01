@@ -41,6 +41,7 @@ from .views_common import (
     character_option,
     deliver_event_post,
     refresh_event_message,
+    seat_details,
 )
 from .views_edit import EventEditModal
 from .views_rsvp import RSVPView as RSVPView
@@ -755,8 +756,16 @@ def _draw_queue(event, signups: list, lang: str, selected: int | None) -> bytes:
         seated=i18n.t("signup.chart_seated", lang),
         more=i18n.t("signup.chart_more", lang),
     )
+    classes, characters = seat_details(signups)
     return seatchart.render(
-        event["title"], event["compo"], event["size"], signups, selected, labels
+        event["title"],
+        event["compo"],
+        event["size"],
+        signups,
+        selected,
+        labels,
+        classes=classes,
+        characters=characters,
     )
 
 

@@ -92,6 +92,31 @@ def test_a_registered_class_is_drawn_on_the_seat():
     assert seatchart.class_icon(None) is None
 
 
+def test_the_character_a_member_brings_is_printed_under_their_name():
+    # Raid leaders invite in game by character name, so the post must show it.
+    def chart(characters):
+        return seatchart.render(
+            None, COMPO_SUPPORT, 10, ROSTER, None, LABELS, characters=characters
+        )
+
+    plain = chart({})
+    assert chart({12: "Nyxara"}) != plain
+    assert chart({12: "sushi"}) == plain  # same as their Discord name: once is enough
+    assert chart({12: None}) == plain
+    assert chart({12: "🐰"}) == plain  # nothing drawable in it
+
+
+def test_the_post_takes_class_and_character_from_the_sign_up():
+    rows = [
+        {**s(10, "tank", "Seia"), "char_class": "Templar", "char_name": "Aegis"},
+        {**s(11, "heal", "Lux")},  # no character picked: falls back to their main
+        {"user_id": 12, "role": "dps", "display_name": "Sushi"},  # an older row
+    ]
+    classes, characters = views_common.seat_details(rows, {11: "Chanter"})
+    assert classes == {10: "Templar", 11: "Chanter", 12: None}
+    assert characters == {10: "Aegis", 11: None, 12: None}
+
+
 def test_the_open_party_of_25_gets_a_picture():
     learning = {**EVENT, "title": "Ludra Learning List", "compo": COMPO_OPEN}
     learning["size"] = 25
