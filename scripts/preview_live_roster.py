@@ -39,7 +39,7 @@ ART = (
 # The rose of the banner character's bow. The art's address carries a version
 # so Discord fetches a redrawn piece instead of showing its cached copy.
 PINK = 0xDD6B89
-ART_VERSION = "2"
+ART_VERSION = "3"
 # The support raid the test is laid out as: seats per role, in display order.
 SEATS = (("tank", "Tank", 2), ("heal", "Support", 4), ("dps", "DPS", 4))
 CLASSES = (
@@ -139,6 +139,125 @@ def member_line(s: dict, emoji: dict, prefix: str = "", role_icon: bool = False)
     return " ".join(part for part in parts if part)
 
 
+def other_signups(db_path: str, roster_title: str, limit: int = 4) -> list[tuple]:
+    """(title, link) of the other open events, newest first.
+
+    Printed on the post so that someone looking at one sign-up learns the
+    others exist, even when they have scrolled out of sight.
+    """
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = conn.execute(
+        """SELECT title, guild_id, channel_id, message_id FROM events
+            WHERE status = 'open' AND title NOT LIKE ? AND title NOT LIKE '%test%'
+            ORDER BY message_id DESC LIMIT ?""",
+        (roster_title, limit),
+    ).fetchall()
+    return [
+        (title, f"https://discord.com/channels/{guild}/{channel}/{message}")
+        for title, guild, channel, message in rows
+    ]
+
+
+def chip(s: dict, emoji: dict, prefix: str = "") -> str:
+    """One member as a short inline piece: picture, class emblem, name."""
+    picture = emoji.get(f"kka_{s['user_id']}", "👤")
+    emblem = emoji.get(
+        "kk_" + "".join(c for c in (s["char_class"] or "").lower() if c.isalnum()), ""
+    )
+    text = f"{prefix}{picture}{emblem} <@{s['user_id']}>"
+    character = s["char_name"]
+    if character and character.casefold() != s["display_name"].casefold():
+        text += f" ({character})"
+    return text
+
+
+def build_compact(
+    signups: list[dict], emoji: dict, starts_at: int, also_open: list[tuple]
+) -> ui.LayoutView:
+    """The short version: no banner or ribbons, and members share lines.
+
+    The character sits beside the title as a small portrait, each role is one
+    paragraph, and the post ends by saying how to sign up and what else is
+    open.
+    """
+    seated, waiting = split(signups)
+    full, empty = str(emoji["kk_sakura"]), str(emoji["kk_sakura_open"])
+    gap = "\u2003"  # an em space keeps members apart where plain spaces collapse
+    needs = [
+        f"{seats - len(seated[role])} {label}"
+        for role, label, seats in SEATS
+        if seats > len(seated[role])
+    ]
+    head = (
+        "## 🧪 Compact test · Ludra Monday [Normal]\n"
+        f"**Raid** • 🕘 <t:{starts_at}:F> (<t:{starts_at}:R>)\n"
+    )
+    head += (
+        f"🌸 **Still looking for:** {', '.join(needs)}"
+        if needs
+        else "🌸 **Full!** New sign-ups join the waitlist."
+    )
+    view = ui.LayoutView(timeout=None)
+    box = ui.Container(accent_colour=PINK)
+    box.add_item(
+        ui.Section(
+            ui.TextDisplay(head),
+            accessory=ui.Thumbnail(f"{ART}/roster/mascot.jpg?v={ART_VERSION}"),
+        )
+    )
+    lines = []
+    for role, label, seats in SEATS:
+        members = seated[role]
+        hearts = full * len(members) + empty * (seats - len(members))
+        lines.append(f"{emoji.get(f'kk_{role}', '')} **{label}** {hearts}")
+        if members:
+            lines.append(gap.join(chip(s, emoji) for s in members))
+    if waiting:
+        lines.append(f"{emoji.get('kk_bell', '⏳')} **Waitlist** · {len(waiting)}")
+        lines.append(
+            gap.join(chip(s, emoji, f"{n}. ") for n, s in enumerate(waiting, start=1))
+        )
+    box.add_item(ui.TextDisplay("\n".join(lines)))
+    box.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+    foot = "👇 **Tap Tank, Support or DPS to sign up.** Changed your mind? Tap Leave."
+    if also_open:
+        links = " · ".join(f"[{title}]({link})" for title, link in also_open)
+        foot += f"\n-# 📌 Other sign-ups open right now: {links}"
+    foot += "\n-# Look test only: nobody was pinged and the buttons are switched off."
+    box.add_item(ui.TextDisplay(foot))
+    box.add_item(_buttons(emoji))
+    view.add_item(box)
+    return view
+
+
+def _buttons(emoji: dict) -> ui.ActionRow:
+    row = ui.ActionRow()
+    for role, label, style in (
+        ("tank", "Tank", discord.ButtonStyle.primary),
+        ("heal", "Support", discord.ButtonStyle.success),
+        ("dps", "DPS", discord.ButtonStyle.danger),
+    ):
+        row.add_item(
+            ui.Button(
+                label=label,
+                emoji=emoji.get(f"kk_{role}"),
+                style=style,
+                disabled=True,
+                custom_id=f"preview:{role}",
+            )
+        )
+    row.add_item(
+        ui.Button(
+            label="Leave",
+            emoji="🚪",
+            style=discord.ButtonStyle.secondary,
+            disabled=True,
+            custom_id="preview:leave",
+        )
+    )
+    return row
+
+
 def build(signups: list[dict], emoji: dict, starts_at: int) -> ui.LayoutView:
     seated, waiting = split(signups)
     full, empty = str(emoji["kk_sakura"]), str(emoji["kk_sakura_open"])
@@ -229,6 +348,12 @@ async def main() -> None:
     parser.add_argument(
         "--replace", type=int, help="id of an earlier test message to delete first"
     )
+    parser.add_argument("--compact", action="store_true", help="post the short version")
+    parser.add_argument(
+        "--refresh-classes",
+        action="store_true",
+        help="re-upload the class emblems (after their art changed)",
+    )
     args = parser.parse_args()
 
     guild_id, signups = read_roster(args.db, args.roster)
@@ -258,6 +383,11 @@ async def main() -> None:
             await ensure(
                 f"kk_{role}", lambda role=role: fetch(f"{ART}/emoji/{role}.png")
             )
+        if args.refresh_classes:
+            for name in CLASSES:
+                old = emoji.pop(f"kk_{name}", None)
+                if old is not None:
+                    await old.delete()
         wanted = {
             "".join(c for c in (s["char_class"] or "").lower() if c.isalnum())
             for s in signups
@@ -285,7 +415,13 @@ async def main() -> None:
             except discord.HTTPException as error:
                 print(f"no picture for {s['user_id']}: {error.status}")
 
-        view = build(signups, emoji, int(time.time()) + 2 * 3600)
+        starts_at = int(time.time()) + 2 * 3600
+        if args.compact:
+            view = build_compact(
+                signups, emoji, starts_at, other_signups(args.db, args.roster)
+            )
+        else:
+            view = build(signups, emoji, starts_at)
         print(f"blocks: {view.total_children_count} of 40")
         channel = client.get_partial_messageable(channel_id)
         if args.replace:
