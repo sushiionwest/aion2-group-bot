@@ -230,6 +230,82 @@ def build_compact(
     return view
 
 
+def build_balanced(
+    signups: list[dict], emoji: dict, starts_at: int, also_open: list[tuple]
+) -> ui.LayoutView:
+    """Between the two, and built so nobody has to work out what to do.
+
+    The action comes first: straight under the title, one line says to tap a
+    role and the buttons themselves say what is open ("Support · 3 open").
+    A role that is full turns grey and offers the waitlist, so the coloured
+    button is always the one that gets you a seat. The roster follows as
+    plain reference: a heading with its count and one line per member, no
+    ribbons and no seat meters. One small line links the other sign-ups.
+    """
+    seated, waiting = split(signups)
+    view = ui.LayoutView(timeout=None)
+    box = ui.Container(accent_colour=PINK)
+    box.add_item(
+        ui.MediaGallery(
+            discord.MediaGalleryItem(f"{ART}/roster/banner-slim.jpg?v={ART_VERSION}")
+        )
+    )
+    box.add_item(
+        ui.TextDisplay(
+            "## Ludra Monday [Normal]\n"
+            f"🕘 <t:{starts_at}:F> · starts <t:{starts_at}:R>\n"
+            "**Tap your role to join** 👇"
+        )
+    )
+    styles = {
+        "tank": discord.ButtonStyle.primary,
+        "heal": discord.ButtonStyle.success,
+        "dps": discord.ButtonStyle.danger,
+    }
+    row = ui.ActionRow()
+    for role, label, seats in SEATS:
+        free = seats - len(seated[role])
+        row.add_item(
+            ui.Button(
+                label=f"{label} · {free} open" if free else f"{label} · waitlist",
+                emoji=emoji.get(f"kk_{role}"),
+                style=styles[role] if free else discord.ButtonStyle.secondary,
+                custom_id=f"preview:{role}",
+            )
+        )
+    row.add_item(
+        ui.Button(
+            label="Leave",
+            style=discord.ButtonStyle.secondary,
+            custom_id="preview:leave",
+        )
+    )
+    box.add_item(row)
+    for role, label, seats in SEATS:
+        members = seated[role]
+        box.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        lines = [f"{emoji.get(f'kk_{role}', '')} **{label}** · {len(members)}/{seats}"]
+        lines += [member_line(s, emoji) for s in members]
+        box.add_item(ui.TextDisplay("\n".join(lines)))
+    if waiting:
+        box.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        lines = [f"**Waitlist** · {len(waiting)}"]
+        lines += [
+            f"{n}. {emoji.get('kka_' + str(s['user_id']), '👤')} <@{s['user_id']}> "
+            f"{emoji.get('kk_' + s['role'], '')}"
+            for n, s in enumerate(waiting, start=1)
+        ]
+        box.add_item(ui.TextDisplay("\n".join(lines)))
+    foot = []
+    if also_open:
+        links = " · ".join(f"[{title}]({link})" for title, link in also_open)
+        foot.append(f"-# More sign-ups: {links}")
+    foot.append("-# Test post: nobody was pinged, and the buttons do nothing yet.")
+    box.add_item(ui.TextDisplay("\n".join(foot)))
+    view.add_item(box)
+    return view
+
+
 def _buttons(emoji: dict) -> ui.ActionRow:
     row = ui.ActionRow()
     for role, label, style in (
@@ -346,7 +422,14 @@ async def main() -> None:
         "--cleanup", action="store_true", help="delete the test message again"
     )
     parser.add_argument(
-        "--replace", type=int, help="id of an earlier test message to delete first"
+        "--replace",
+        type=int,
+        nargs="*",
+        default=[],
+        help="ids of earlier test messages to delete first",
+    )
+    parser.add_argument(
+        "--balanced", action="store_true", help="post the in-between version"
     )
     parser.add_argument("--compact", action="store_true", help="post the short version")
     parser.add_argument(
@@ -416,7 +499,11 @@ async def main() -> None:
                 print(f"no picture for {s['user_id']}: {error.status}")
 
         starts_at = int(time.time()) + 2 * 3600
-        if args.compact:
+        if args.balanced:
+            view = build_balanced(
+                signups, emoji, starts_at, other_signups(args.db, args.roster)
+            )
+        elif args.compact:
             view = build_compact(
                 signups, emoji, starts_at, other_signups(args.db, args.roster)
             )
@@ -424,9 +511,9 @@ async def main() -> None:
             view = build(signups, emoji, starts_at)
         print(f"blocks: {view.total_children_count} of 40")
         channel = client.get_partial_messageable(channel_id)
-        if args.replace:
+        for old_id in args.replace:
             try:
-                await channel.get_partial_message(args.replace).delete()
+                await channel.get_partial_message(old_id).delete()
                 print("earlier test message deleted")
             except discord.HTTPException as error:
                 print(f"earlier test message not deleted: {error.status}")
