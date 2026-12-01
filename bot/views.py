@@ -16,7 +16,7 @@ import discord
 
 from . import checkin, config, i18n, theme
 from .branding import brand
-from .embeds import ROLE_EMOJI, build_event_embed, seat_label
+from .embeds import ROLE_EMOJI, seat_label
 from .errors import ViewErrorMixin
 from .logic import (
     MOVE_DOWN,
@@ -36,7 +36,12 @@ from .utils.mentions import join_mentions
 from .utils.permissions import member_is_admin, member_is_moderator
 from .utils.rsvp import YES
 from .utils.text import truncate_field
-from .views_common import EVENT_LOCKS, character_option, refresh_event_message
+from .views_common import (
+    EVENT_LOCKS,
+    character_option,
+    deliver_event_post,
+    refresh_event_message,
+)
 from .views_edit import EventEditModal
 from .views_rsvp import RSVPView as RSVPView
 
@@ -282,8 +287,15 @@ class SignupView(ViewErrorMixin, discord.ui.View):
         classes = await db.get_main_classes(
             event["guild_id"], [s["user_id"] for s in signups]
         )
-        embed = build_event_embed(event, signups, classes, lang)
-        await interaction.response.edit_message(embed=embed, view=None)
+        # A cancelled post goes back to text, which also drops the seat chart.
+        await deliver_event_post(
+            interaction.response.edit_message,
+            event,
+            signups,
+            classes,
+            lang,
+            view=None,
+        )
         self._locks.pop(event["message_id"], None)  # see done_button
 
         party, waitlist = assign(event["compo"], event["size"], signups)
@@ -443,12 +455,21 @@ class SignupView(ViewErrorMixin, discord.ui.View):
             await interaction.response.send_message(intro, view=picker, ephemeral=True)
             return
 
+        switching = existing is not None and not already_in_this_role
         async with self._locks[event["message_id"]]:
             message, party_before = await self.perform_join(
                 interaction, event, role, characters[0] if characters else None, lang
             )
-            await interaction.response.send_message(message, ephemeral=True)
-            await refresh_event_message(interaction.client, event)
+            party, _waitlist = assign(
+                event["compo"], event["size"], await db.get_signups(event["message_id"])
+            )
+            if switching and any(s["user_id"] == interaction.user.id for s in party):
+                # Switching role and still seated: the seat just moves on the
+                # post, which is the answer. No extra message in the chat.
+                await self._update_message(interaction, event)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+                await refresh_event_message(interaction.client, event)
             await checkin.sync_prompt(interaction.client, event)
             await self.announce_promoted(interaction, event, party_before)
 
@@ -576,12 +597,18 @@ class SignupView(ViewErrorMixin, discord.ui.View):
         classes = await db.get_main_classes(
             event["guild_id"], [s["user_id"] for s in signups]
         )
-        embed = build_event_embed(event, signups, classes, lang)
         # A fresh view rather than `self`: after a restart `self` is the
         # instance registered at startup, whose labels are the defaults, and
         # sending it would rename this event's buttons.
         view = SignupView(lang, event["compo"])
-        await interaction.response.edit_message(embed=embed, view=view)
+        await deliver_event_post(
+            interaction.response.edit_message,
+            event,
+            signups,
+            classes,
+            lang,
+            view=view,
+        )
         return signups
 
     async def announce_promoted(
@@ -1009,22 +1036,27 @@ class QueueManageView(ViewErrorMixin, discord.ui.View):
             and s["user_id"] != self.selected
         ]
 
-    def _role_change_notice(self, signups: list, role: str, label: str) -> str:
-        """Tells the moved member their new role and where that leaves them."""
+    def _role_change_notice(self, signups: list, role: str, label: str) -> str | None:
+        """What to tell the moved member, or None when the post says it all.
+
+        A member who keeps a seat just moves on the event post: no message.
+        One who gains a seat gets the usual "a spot opened up" ping from the
+        caller. Only a move that leaves them waiting needs its own words.
+        """
         party, waitlist = assign(self.event["compo"], self.event["size"], signups)
-        fields = {
-            "mention": f"<@{self.selected}>",
-            "emoji": ROLE_EMOJI[role],
-            "label": label,
-            "title": self.event["title"],
-        }
         if any(s["user_id"] == self.selected for s in party):
-            return i18n.t("signup.role_changed_party", self.lang, **fields)
+            return None
         position = next(
             i for i, s in enumerate(waitlist, start=1) if s["user_id"] == self.selected
         )
         return i18n.t(
-            "signup.role_changed_waitlist", self.lang, position=position, **fields
+            "signup.role_changed_waitlist",
+            self.lang,
+            mention=f"<@{self.selected}>",
+            emoji=ROLE_EMOJI[role],
+            label=label,
+            title=self.event["title"],
+            position=position,
         )
 
     @discord.ui.button(

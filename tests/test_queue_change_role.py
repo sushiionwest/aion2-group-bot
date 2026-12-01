@@ -147,7 +147,9 @@ def test_picking_a_role_moves_the_member_and_tells_them(tmp_path, monkeypatch):
     ]
 
 
-def test_a_member_moved_into_a_free_seat_is_told_once(tmp_path, monkeypatch):
+def test_a_member_moved_into_a_free_seat_gets_the_usual_ping_once(
+    tmp_path, monkeypatch
+):
     async def scenario(w):
         await w.change(11, "dps")  # Wiz waits behind Seia for the one tank seat
         return await w.lists(), w.channel.sent
@@ -156,9 +158,22 @@ def test_a_member_moved_into_a_free_seat_is_told_once(tmp_path, monkeypatch):
     (party, waitlist), sent = _run(tmp_path, monkeypatch, scenario, members)
     assert (party, waitlist) == ([10, 11, 12], [])
     assert sent == [
-        "🔀 <@11>: you've been moved to 🗡️ **DPS** for **Krao run**, and you're "
-        "in the party! ♡"
+        "📣 <@11>: a spot opened up, you're in the party for **Krao run**! ♡"
     ]
+
+
+def test_a_seated_member_who_stays_seated_just_moves_on_the_post(tmp_path, monkeypatch):
+    # Nothing is posted in the chat: the event post is redrawn and that is all.
+    async def scenario(w):
+        _first, second = await w.change(12, "tank")
+        return await w.db.get_signup(EVENT, 12), second["content"], w
+
+    members = [(11, "Wiz", "heal"), (12, "Sushi", "dps")]
+    signup, note, w = _run(tmp_path, monkeypatch, scenario, members)
+    assert signup["role"] == "tank"
+    assert w.channel.sent == []
+    assert w.redrawn == [EVENT]
+    assert "🔀 **Sushi** is now 🛡️ **Tank**." in note  # the admin still sees it
 
 
 def test_the_seat_they_left_goes_to_the_next_in_line(tmp_path, monkeypatch):
@@ -169,10 +184,10 @@ def test_the_seat_they_left_goes_to_the_next_in_line(tmp_path, monkeypatch):
     members = [(10, "Seia", "tank"), (11, "Wiz", "tank"), (12, "Sushi", "dps")]
     (party, waitlist), sent = _run(tmp_path, monkeypatch, scenario, members)
     assert sorted(party) == [10, 11, 12] and waitlist == []
-    assert len(sent) == 2
-    assert sent[0].startswith("🔀 <@10>: you've been moved to 🗡️ **DPS**")
-    assert "<@11>" in sent[1] and "a spot opened up" in sent[1]
-    assert "<@10>" not in sent[1]
+    # Seia keeps a seat, so only Wiz, who gained one, hears about it.
+    assert len(sent) == 1
+    assert "<@11>" in sent[0] and "a spot opened up" in sent[0]
+    assert "<@10>" not in sent[0]
 
 
 def test_a_member_pushed_out_of_the_party_is_told(tmp_path, monkeypatch):
@@ -187,11 +202,9 @@ def test_a_member_pushed_out_of_the_party_is_told(tmp_path, monkeypatch):
     assert (party, waitlist) == ([10, 12], [11])
     assert "🔀 **Seia** is now 🛡️ **Tank**." in note
     assert "⏳ Back on the waitlist: **Wiz**." in note
-    assert len(sent) == 2
-    assert sent[0].startswith("🔀 <@10>: you've been moved to 🛡️ **Tank**")
-    assert "you're in the party" in sent[0]
-    assert sent[1].startswith("⏳ <@11>: the party for **Krao run** was rearranged")
-    assert "back on the waitlist" in sent[1]
+    assert len(sent) == 1  # Seia keeps a seat and just moves on the post
+    assert sent[0].startswith("⏳ <@11>: the party for **Krao run** was rearranged")
+    assert "back on the waitlist" in sent[0]
 
 
 def test_nobody_is_told_they_were_pushed_out_when_nobody_was(tmp_path, monkeypatch):

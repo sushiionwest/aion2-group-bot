@@ -162,6 +162,7 @@ def test_a_siege_is_too_big_for_the_picture():
     crowd = [s(u, "dps") for u in range(1, 60)]
     assert not seatchart.can_draw(COMPO_OPEN, 50, crowd)
     assert seatchart.can_draw(COMPO_OPEN, 20, crowd)
+    assert seatchart.can_draw(COMPO_OPEN, 50, crowd[:5])  # 5 seated, "45 open"
     assert seatchart.can_draw(COMPO_SUPPORT, 10, crowd)
     assert seatchart.can_draw(COMPO_STANDARD, 5, [])
 

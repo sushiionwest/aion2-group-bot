@@ -46,6 +46,19 @@ All notable changes to Kisk are documented here. The format follows
 
 ### Changed
 
+- **The event post is a seat chart.** The main sign-up post now shows its
+  party as a picture instead of text lists: one column per role with a pill
+  for every seat (the member's class icon and name), dotted heart pills for
+  open seats, and the waitlist underneath in calling order. Title, start
+  time (still in each viewer's timezone), "Still looking for" and the
+  buttons stay as they were. A cancelled or completed post, a siege split
+  into groups and a party too packed to read go back to the text lists, and
+  so does any post Discord refuses the picture for, so a sign-up never
+  fails because of it. `EVENT_PICTURES=0` turns the pictures off.
+- **Switching role just moves the seat.** A member who presses another role
+  button and still has a seat gets no reply: the post redraws in place. An
+  admin's Change role is equally quiet for a member who keeps a seat; only
+  someone who ends up waiting, or gains a seat, is pinged.
 - **Manage queue is a seat chart.** The panel now draws the queue as a
   picture: one column per role with a pill for every seat, dotted pills with
   a heart for open seats, the waitlist underneath in calling order, and a

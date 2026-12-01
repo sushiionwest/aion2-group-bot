@@ -27,6 +27,11 @@ REMINDER_MINUTES = int(os.getenv("REMINDER_MINUTES") or 15)
 # How many minutes before start the "are you coming?" RSVP prompt is posted.
 RSVP_MINUTES = int(os.getenv("RSVP_MINUTES") or 60)
 
+# Whether the event post shows the party as a picture (the seat chart). Set
+# EVENT_PICTURES=0 to go back to the text lists without touching the code;
+# the picture is also skipped on its own when it cannot be drawn or sent.
+EVENT_PICTURES = (os.getenv("EVENT_PICTURES") or "1").strip() != "0"
+
 # How many minutes before start a party seat with no check-in answer may go to
 # a waitlisted member who said they are coming. Set to 0 to never move seats.
 RSVP_DEADLINE_MINUTES = int(os.getenv("RSVP_DEADLINE_MINUTES") or 15)

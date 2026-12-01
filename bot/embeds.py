@@ -134,13 +134,35 @@ def _role_field_value(members: list, classes: dict, open_count: int, lang: str) 
     return "\n".join(parts) if parts else "*—*"
 
 
+def _with_footer(embed, event, full, cancelled, completed, lang):
+    """Adds the "Created by" footer, with the event's state after it."""
+    if completed:
+        suffix = " • " + i18n.t("event.completed_suffix", lang)
+    elif full and not cancelled:
+        suffix = " • " + i18n.t("event.full", lang)
+    else:
+        suffix = ""
+    embed.set_footer(
+        text=i18n.t(
+            "event.footer_created_by", lang, name=event["creator_name"], suffix=suffix
+        )
+    )
+    return embed
+
+
 def build_event_embed(
-    event, signups: list, classes: dict | None = None, lang: str = "en"
+    event,
+    signups: list,
+    classes: dict | None = None,
+    lang: str = "en",
+    *,
+    lists: bool = True,
 ) -> discord.Embed:
     """Builds an event's embed from its database row.
 
     `classes`: {user_id: main character's class} to display the class of
-    members who filled in their /profile.
+    members who filled in their /profile. `lists=False` leaves the party and
+    waitlist fields out, for a post that shows them as a picture instead.
     """
     classes = classes or {}
     party, waitlist = assign(event["compo"], event["size"], signups)
@@ -196,6 +218,8 @@ def build_event_embed(
 
     embed = discord.Embed(title=title, description="\n".join(lines), colour=colour)
     brand(embed)
+    if not lists:
+        return _with_footer(embed, event, full, cancelled, completed, lang)
 
     # Share the total-embed budget across the composition and waitlist fields so
     # a maxed siege stays under Discord's 6000-char ceiling (see EMBED_FIELD_BUDGET).
@@ -271,18 +295,7 @@ def build_event_embed(
             inline=False,
         )
 
-    if completed:
-        suffix = " • " + i18n.t("event.completed_suffix", lang)
-    elif full and not cancelled:
-        suffix = " • " + i18n.t("event.full", lang)
-    else:
-        suffix = ""
-    embed.set_footer(
-        text=i18n.t(
-            "event.footer_created_by", lang, name=event["creator_name"], suffix=suffix
-        )
-    )
-    return embed
+    return _with_footer(embed, event, full, cancelled, completed, lang)
 
 
 def build_rsvp_embed(

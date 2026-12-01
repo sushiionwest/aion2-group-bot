@@ -211,7 +211,6 @@
   "signup.btn_back": "Retour",
   "signup.role_pick": "Choisis le nouveau rôle de **{name}** :",
   "signup.role_set": "🔀 **{name}** est maintenant {emoji} **{label}**.",
-  "signup.role_changed_party": "🔀 {mention} : tu passes en {emoji} **{label}** pour **{title}**, et tu es dans la party !",
   "signup.role_changed_waitlist": "🔀 {mention} : tu passes en {emoji} **{label}** pour **{title}**. Ce rôle est complet pour l'instant, tu es donc en liste d'attente (position {position}). ⏳",
   "signup.role_bumped": "⏳ {mentions} : un admin a réorganisé la party de **{title}**, tu repasses donc en liste d'attente pour l'instant. Tu seras mentionné si une place se libère.",
   "signup.role_bumped_note": "⏳ De retour en liste d'attente : {names}.",

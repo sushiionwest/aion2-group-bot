@@ -36,12 +36,6 @@ VIEW_KEYS = {
     "signup.removed": {"name": "Wiz"},
     "signup.role_pick": {"name": "Wiz"},
     "signup.role_set": {"name": "Wiz", "emoji": "🛡️", "label": "Tank"},
-    "signup.role_changed_party": {
-        "mention": "<@1>",
-        "emoji": "🛡️",
-        "label": "Tank",
-        "title": "Raid",
-    },
     "signup.role_changed_waitlist": {
         "mention": "<@1>",
         "emoji": "🛡️",

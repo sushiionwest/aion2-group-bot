@@ -11,12 +11,12 @@ from datetime import datetime
 import discord
 
 from . import config, i18n
-from .embeds import build_event_embed
 from .utils.mentions import ping_permitted
 from .utils.permissions import member_is_moderator
 from .utils.threads import event_thread_name
 from .utils.time_parse import ParseError, parse_when_or_date
 from .views import SignupView
+from .views_common import deliver_event_post
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,6 @@ async def post_event(
             event["guild_id"], event["activity"]
         )
         event["emoji"] = event_type["emoji"] if event_type is not None else None
-    embed = build_event_embed(event, [], lang=lang)
     if ping_role is not None:
         content = ping_role.mention
         mentions = discord.AllowedMentions(
@@ -70,9 +69,14 @@ async def post_event(
         content = None
         mentions = discord.AllowedMentions.none()
     # Send the message first so we know its ID, which is our key.
-    message = await channel.send(
+    message = await deliver_event_post(
+        channel.send,
+        event,
+        [],
+        None,
+        lang,
+        first=True,
         content=content,
-        embed=embed,
         view=SignupView(lang, event["compo"]),
         allowed_mentions=mentions,
     )
