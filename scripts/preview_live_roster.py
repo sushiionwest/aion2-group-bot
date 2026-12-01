@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""One-off look test for the "static art, live roster" event post.
+
+Posts ONE message built from Discord's layout blocks: fixed art (banner,
+ribbons, divider) from this repository, and under it a roster made of text and
+the bot's own emoji, which is what lets it update without any picture
+reloading. The roster is read (read-only) from a real event in the bot's
+database, so the test shows members' real profile pictures and class icons.
+
+It does not touch the bot or any existing post. Nobody is pinged (mentions are
+switched off for the message) and the buttons are disabled.
+
+What it creates, and leaves behind:
+  * one message in the given channel (unless --cleanup deletes it again);
+  * bot emoji named kk_* (hearts, role and class icons) and kka_<user id>
+    (one per member's profile picture), reused on later runs.
+
+Usage, with DISCORD_TOKEN in the environment:
+    python preview_live_roster.py --db bot.db --roster "Ludra Learning List" \\
+        --channel-of "Seat chart test" [--cleanup]
+"""
+
+import argparse
+import asyncio
+import io
+import os
+import sqlite3
+import time
+import urllib.request
+
+import discord
+from discord import ui
+from PIL import Image, ImageDraw
+
+ART = (
+    "https://raw.githubusercontent.com/sushiionwest/aion2-group-bot"
+    "/feat/live-roster/assets"
+)
+PINK = 0xE898B8
+# The support raid the test is laid out as: seats per role, in display order.
+SEATS = (("tank", "Tank", 2), ("heal", "Support", 4), ("dps", "DPS", 4))
+CLASSES = (
+    "gladiator",
+    "templar",
+    "assassin",
+    "ranger",
+    "sorcerer",
+    "spiritmaster",
+    "cleric",
+    "chanter",
+)
+
+
+def fetch(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "kisk-preview"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return response.read()
+
+
+def round_png(data: bytes, size: int = 128) -> bytes:
+    """A profile picture cut to a circle on a transparent square."""
+    photo = Image.open(io.BytesIO(data))
+    photo.seek(0)
+    photo = photo.convert("RGBA").resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    photo.putalpha(mask)
+    out = io.BytesIO()
+    photo.save(out, format="PNG")
+    return out.getvalue()
+
+
+def read_roster(db_path: str, title: str) -> tuple[int, list[dict]]:
+    """(guild id, sign-ups in queue order) of the newest event titled like `title`."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    event = conn.execute(
+        "SELECT * FROM events WHERE title LIKE ? ORDER BY message_id DESC LIMIT 1",
+        (title,),
+    ).fetchone()
+    if event is None:
+        raise SystemExit(f"No event titled like {title!r}")
+    rows = conn.execute(
+        """SELECT s.user_id, s.role, s.display_name, p.char_name,
+                  COALESCE(p.char_class,
+                           (SELECT m.char_class FROM profiles m
+                             WHERE m.guild_id = ? AND m.user_id = s.user_id
+                               AND m.is_main = 1)) AS char_class
+             FROM signups s LEFT JOIN profiles p ON p.id = s.character_id
+            WHERE s.message_id = ?
+            ORDER BY s.priority DESC, s.joined_at""",
+        (event["guild_id"], event["message_id"]),
+    ).fetchall()
+    return event["guild_id"], [dict(row) for row in rows]
+
+
+def channel_of(db_path: str, title: str) -> int:
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    row = conn.execute(
+        "SELECT channel_id FROM events WHERE title LIKE ? "
+        "ORDER BY message_id DESC LIMIT 1",
+        (title,),
+    ).fetchone()
+    if row is None:
+        raise SystemExit(f"No event titled like {title!r}")
+    return row[0]
+
+
+def split(signups: list[dict]) -> tuple[dict, list[dict]]:
+    """Seats per role in sign-up order; whoever does not fit waits."""
+    seated = {role: [] for role, _label, _n in SEATS}
+    limit = {role: n for role, _label, n in SEATS}
+    waiting = []
+    for s in signups:
+        if len(seated[s["role"]]) < limit[s["role"]]:
+            seated[s["role"]].append(s)
+        else:
+            waiting.append(s)
+    return seated, waiting
+
+
+def member_line(s: dict, emoji: dict, prefix: str = "", role_icon: bool = False) -> str:
+    """One member: picture, name, class emblem, and the character they bring."""
+    picture = emoji.get(f"kka_{s['user_id']}", "👤")
+    parts = [f"{prefix}{picture} <@{s['user_id']}>"]
+    emblem = emoji.get(
+        "kk_" + "".join(c for c in (s["char_class"] or "").lower() if c.isalnum())
+    )
+    if emblem:
+        parts.append(str(emblem))
+    if role_icon:
+        parts.append(str(emoji.get(f"kk_{s['role']}", "")))
+    character = s["char_name"]
+    if character and character.casefold() != s["display_name"].casefold():
+        parts.append(f"· {character}")
+    return " ".join(part for part in parts if part)
+
+
+def build(signups: list[dict], emoji: dict, starts_at: int) -> ui.LayoutView:
+    seated, waiting = split(signups)
+    full, empty = str(emoji["kk_heart"]), str(emoji["kk_heart_open"])
+    view = ui.LayoutView(timeout=None)
+    box = ui.Container(accent_colour=PINK)
+    box.add_item(ui.MediaGallery(discord.MediaGalleryItem(f"{ART}/roster/banner.jpg")))
+    box.add_item(
+        ui.TextDisplay(
+            "## 🧪 Layout test · Ludra Monday [Normal]\n"
+            f"**Raid** • 🕘 <t:{starts_at}:F> (<t:{starts_at}:R>)\n"
+            "-# A look test with a real roster. Not a real event: nobody was "
+            "pinged and the buttons are switched off."
+        )
+    )
+    for role, label, seats in SEATS:
+        members = seated[role]
+        ribbon = "support" if role == "heal" else role
+        box.add_item(
+            ui.MediaGallery(
+                discord.MediaGalleryItem(f"{ART}/roster/ribbon-{ribbon}.png")
+            )
+        )
+        hearts = full * len(members) + empty * (seats - len(members))
+        lines = [f"{hearts}  **{len(members)} of {seats}**"]
+        lines += [member_line(s, emoji) for s in members]
+        box.add_item(ui.TextDisplay("\n".join(lines)))
+    if waiting:
+        box.add_item(
+            ui.MediaGallery(discord.MediaGalleryItem(f"{ART}/roster/divider.png"))
+        )
+        lines = [f"**⏳ Waitlist** · {len(waiting)}"]
+        lines += [
+            member_line(s, emoji, prefix=f"{n}. ", role_icon=True)
+            for n, s in enumerate(waiting, start=1)
+        ]
+        box.add_item(ui.TextDisplay("\n".join(lines)))
+    row = ui.ActionRow()
+    for role, label, style in (
+        ("tank", "Tank", discord.ButtonStyle.primary),
+        ("heal", "Support", discord.ButtonStyle.success),
+        ("dps", "DPS", discord.ButtonStyle.danger),
+    ):
+        row.add_item(
+            ui.Button(
+                label=label,
+                emoji=emoji.get(f"kk_{role}"),
+                style=style,
+                disabled=True,
+                custom_id=f"preview:{role}",
+            )
+        )
+    row.add_item(
+        ui.Button(
+            label="Leave",
+            emoji="🚪",
+            style=discord.ButtonStyle.secondary,
+            disabled=True,
+            custom_id="preview:leave",
+        )
+    )
+    box.add_item(row)
+    view.add_item(box)
+    return view
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", required=True)
+    parser.add_argument(
+        "--roster", required=True, help="title of the event to copy the roster from"
+    )
+    parser.add_argument(
+        "--channel-of",
+        required=True,
+        help="title of an event whose channel gets the test",
+    )
+    parser.add_argument(
+        "--cleanup", action="store_true", help="delete the test message again"
+    )
+    args = parser.parse_args()
+
+    guild_id, signups = read_roster(args.db, args.roster)
+    channel_id = channel_of(args.db, args.channel_of)
+    print(f"roster: {len(signups)} sign-up(s)")
+
+    client = discord.Client(intents=discord.Intents.none())
+    await client.login(os.environ["DISCORD_TOKEN"])
+    try:
+        emoji = {e.name: e for e in await client.fetch_application_emojis()}
+        created = 0
+
+        async def ensure(name: str, load) -> None:
+            nonlocal created
+            if name in emoji:
+                return
+            emoji[name] = await client.create_application_emoji(name=name, image=load())
+            created += 1
+
+        await ensure("kk_heart", lambda: fetch(f"{ART}/roster/heart-full.png"))
+        await ensure("kk_heart_open", lambda: fetch(f"{ART}/roster/heart-open.png"))
+        for role in ("tank", "heal", "dps"):
+            await ensure(
+                f"kk_{role}", lambda role=role: fetch(f"{ART}/emoji/{role}.png")
+            )
+        wanted = {
+            "".join(c for c in (s["char_class"] or "").lower() if c.isalnum())
+            for s in signups
+        }
+        for name in CLASSES:
+            if name in wanted:
+                await ensure(
+                    f"kk_{name}", lambda name=name: fetch(f"{ART}/emoji/{name}.png")
+                )
+
+        guild = await client.fetch_guild(guild_id, with_counts=False)
+        for s in signups:
+            name = f"kka_{s['user_id']}"
+            if name in emoji:
+                continue
+            try:
+                member = await guild.fetch_member(s["user_id"])
+                data = await member.display_avatar.replace(
+                    size=128, format="png"
+                ).read()
+                emoji[name] = await client.create_application_emoji(
+                    name=name, image=round_png(data)
+                )
+                created += 1
+            except discord.HTTPException as error:
+                print(f"no picture for {s['user_id']}: {error.status}")
+
+        view = build(signups, emoji, int(time.time()) + 2 * 3600)
+        print(f"blocks: {view.total_children_count} of 40")
+        channel = client.get_partial_messageable(channel_id)
+        message = await channel.send(
+            view=view, allowed_mentions=discord.AllowedMentions.none()
+        )
+        print(f"posted message {message.id}; members pinged: {len(message.mentions)}")
+        print(f"emoji created this run: {created}; bot emoji in total: {len(emoji)}")
+        if args.cleanup:
+            await message.delete()
+            print("test message deleted again")
+    finally:
+        await client.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
