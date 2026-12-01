@@ -12,7 +12,7 @@ switched off for the message) and the buttons are disabled.
 
 What it creates, and leaves behind:
   * one message in the given channel (unless --cleanup deletes it again);
-  * bot emoji named kk_* (hearts, role and class icons) and kka_<user id>
+  * bot emoji named kk_* (blossoms, the bell, role and class icons) and kka_<user id>
     (one per member's profile picture), reused on later runs.
 
 Usage, with DISCORD_TOKEN in the environment:
@@ -36,7 +36,10 @@ ART = (
     "https://raw.githubusercontent.com/sushiionwest/aion2-group-bot"
     "/feat/live-roster/assets"
 )
-PINK = 0xE898B8
+# The rose of the banner character's bow. The art's address carries a version
+# so Discord fetches a redrawn piece instead of showing its cached copy.
+PINK = 0xDD6B89
+ART_VERSION = "2"
 # The support raid the test is laid out as: seats per role, in display order.
 SEATS = (("tank", "Tank", 2), ("heal", "Support", 4), ("dps", "DPS", 4))
 CLASSES = (
@@ -138,10 +141,14 @@ def member_line(s: dict, emoji: dict, prefix: str = "", role_icon: bool = False)
 
 def build(signups: list[dict], emoji: dict, starts_at: int) -> ui.LayoutView:
     seated, waiting = split(signups)
-    full, empty = str(emoji["kk_heart"]), str(emoji["kk_heart_open"])
+    full, empty = str(emoji["kk_sakura"]), str(emoji["kk_sakura_open"])
     view = ui.LayoutView(timeout=None)
     box = ui.Container(accent_colour=PINK)
-    box.add_item(ui.MediaGallery(discord.MediaGalleryItem(f"{ART}/roster/banner.jpg")))
+    box.add_item(
+        ui.MediaGallery(
+            discord.MediaGalleryItem(f"{ART}/roster/banner.jpg?v={ART_VERSION}")
+        )
+    )
     box.add_item(
         ui.TextDisplay(
             "## 🧪 Layout test · Ludra Monday [Normal]\n"
@@ -150,12 +157,14 @@ def build(signups: list[dict], emoji: dict, starts_at: int) -> ui.LayoutView:
             "pinged and the buttons are switched off."
         )
     )
-    for role, label, seats in SEATS:
+    for role, _label, seats in SEATS:
         members = seated[role]
         ribbon = "support" if role == "heal" else role
         box.add_item(
             ui.MediaGallery(
-                discord.MediaGalleryItem(f"{ART}/roster/ribbon-{ribbon}.png")
+                discord.MediaGalleryItem(
+                    f"{ART}/roster/ribbon-{ribbon}.png?v={ART_VERSION}"
+                )
             )
         )
         hearts = full * len(members) + empty * (seats - len(members))
@@ -164,9 +173,11 @@ def build(signups: list[dict], emoji: dict, starts_at: int) -> ui.LayoutView:
         box.add_item(ui.TextDisplay("\n".join(lines)))
     if waiting:
         box.add_item(
-            ui.MediaGallery(discord.MediaGalleryItem(f"{ART}/roster/divider.png"))
+            ui.MediaGallery(
+                discord.MediaGalleryItem(f"{ART}/roster/divider.png?v={ART_VERSION}")
+            )
         )
-        lines = [f"**⏳ Waitlist** · {len(waiting)}"]
+        lines = [f"{emoji.get('kk_bell', '⏳')} **Waitlist** · {len(waiting)}"]
         lines += [
             member_line(s, emoji, prefix=f"{n}. ", role_icon=True)
             for n, s in enumerate(waiting, start=1)
@@ -215,6 +226,9 @@ async def main() -> None:
     parser.add_argument(
         "--cleanup", action="store_true", help="delete the test message again"
     )
+    parser.add_argument(
+        "--replace", type=int, help="id of an earlier test message to delete first"
+    )
     args = parser.parse_args()
 
     guild_id, signups = read_roster(args.db, args.roster)
@@ -234,8 +248,12 @@ async def main() -> None:
             emoji[name] = await client.create_application_emoji(name=name, image=load())
             created += 1
 
-        await ensure("kk_heart", lambda: fetch(f"{ART}/roster/heart-full.png"))
-        await ensure("kk_heart_open", lambda: fetch(f"{ART}/roster/heart-open.png"))
+        for name, file in (
+            ("kk_sakura", "sakura-full"),
+            ("kk_sakura_open", "sakura-open"),
+            ("kk_bell", "bell"),
+        ):
+            await ensure(name, lambda file=file: fetch(f"{ART}/roster/{file}.png"))
         for role in ("tank", "heal", "dps"):
             await ensure(
                 f"kk_{role}", lambda role=role: fetch(f"{ART}/emoji/{role}.png")
@@ -270,6 +288,12 @@ async def main() -> None:
         view = build(signups, emoji, int(time.time()) + 2 * 3600)
         print(f"blocks: {view.total_children_count} of 40")
         channel = client.get_partial_messageable(channel_id)
+        if args.replace:
+            try:
+                await channel.get_partial_message(args.replace).delete()
+                print("earlier test message deleted")
+            except discord.HTTPException as error:
+                print(f"earlier test message not deleted: {error.status}")
         message = await channel.send(
             view=view, allowed_mentions=discord.AllowedMentions.none()
         )
