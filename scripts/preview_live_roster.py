@@ -139,6 +139,28 @@ def member_line(s: dict, emoji: dict, prefix: str = "", role_icon: bool = False)
     return " ".join(part for part in parts if part)
 
 
+def class_member_line(
+    s: dict, emoji: dict, prefix: str = "", role_label: str = ""
+) -> str:
+    """One member with one icon: class emblem, name, and optional alt/role."""
+    emblem = emoji.get(
+        "kk_" + "".join(c for c in (s["char_class"] or "").lower() if c.isalnum())
+    )
+    if emblem:
+        head = f"{prefix}{emblem} <@{s['user_id']}>"
+    elif prefix:
+        head = f"{prefix}<@{s['user_id']}>"
+    else:
+        head = f"• <@{s['user_id']}>"
+    parts = [head]
+    character = s["char_name"]
+    if character and character.casefold() != s["display_name"].casefold():
+        parts.append(f"· {character}")
+    if role_label:
+        parts.append(f"· {role_label}")
+    return " ".join(parts)
+
+
 def other_signups(db_path: str, roster_title: str, limit: int = 4) -> list[tuple]:
     """(title, link) of the other open events, newest first.
 
@@ -239,10 +261,12 @@ def build_balanced(
     role and the buttons themselves say what is open ("Support · 3 open").
     A role that is full turns grey and offers the waitlist, so the coloured
     button is always the one that gets you a seat. The roster follows as
-    plain reference: a heading with its count and one line per member, no
-    ribbons and no seat meters. One small line links the other sign-ups.
+    plain reference: a heading with its count and one line per member with
+    only their class emblem (no profile picture), no ribbons, and no seat
+    meters. One small line links the other sign-ups.
     """
     seated, waiting = split(signups)
+    role_labels = {role: label for role, label, _seats in SEATS}
     view = ui.LayoutView(timeout=None)
     box = ui.Container(accent_colour=PINK)
     box.add_item(
@@ -285,14 +309,18 @@ def build_balanced(
         members = seated[role]
         box.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         lines = [f"{emoji.get(f'kk_{role}', '')} **{label}** · {len(members)}/{seats}"]
-        lines += [member_line(s, emoji) for s in members]
+        lines += [class_member_line(s, emoji) for s in members]
         box.add_item(ui.TextDisplay("\n".join(lines)))
     if waiting:
         box.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         lines = [f"**Waitlist** · {len(waiting)}"]
         lines += [
-            f"{n}. {emoji.get('kka_' + str(s['user_id']), '👤')} <@{s['user_id']}> "
-            f"{emoji.get('kk_' + s['role'], '')}"
+            class_member_line(
+                s,
+                emoji,
+                prefix=f"{n}. ",
+                role_label=role_labels.get(s["role"], ""),
+            )
             for n, s in enumerate(waiting, start=1)
         ]
         box.add_item(ui.TextDisplay("\n".join(lines)))
@@ -456,12 +484,13 @@ async def main() -> None:
             emoji[name] = await client.create_application_emoji(name=name, image=load())
             created += 1
 
-        for name, file in (
-            ("kk_sakura", "sakura-full"),
-            ("kk_sakura_open", "sakura-open"),
-            ("kk_bell", "bell"),
-        ):
-            await ensure(name, lambda file=file: fetch(f"{ART}/roster/{file}.png"))
+        if not args.balanced:
+            for name, file in (
+                ("kk_sakura", "sakura-full"),
+                ("kk_sakura_open", "sakura-open"),
+                ("kk_bell", "bell"),
+            ):
+                await ensure(name, lambda file=file: fetch(f"{ART}/roster/{file}.png"))
         for role in ("tank", "heal", "dps"):
             await ensure(
                 f"kk_{role}", lambda role=role: fetch(f"{ART}/emoji/{role}.png")
@@ -481,22 +510,23 @@ async def main() -> None:
                     f"kk_{name}", lambda name=name: fetch(f"{ART}/emoji/{name}.png")
                 )
 
-        guild = await client.fetch_guild(guild_id, with_counts=False)
-        for s in signups:
-            name = f"kka_{s['user_id']}"
-            if name in emoji:
-                continue
-            try:
-                member = await guild.fetch_member(s["user_id"])
-                data = await member.display_avatar.replace(
-                    size=128, format="png"
-                ).read()
-                emoji[name] = await client.create_application_emoji(
-                    name=name, image=round_png(data)
-                )
-                created += 1
-            except discord.HTTPException as error:
-                print(f"no picture for {s['user_id']}: {error.status}")
+        if not args.balanced:
+            guild = await client.fetch_guild(guild_id, with_counts=False)
+            for s in signups:
+                name = f"kka_{s['user_id']}"
+                if name in emoji:
+                    continue
+                try:
+                    member = await guild.fetch_member(s["user_id"])
+                    data = await member.display_avatar.replace(
+                        size=128, format="png"
+                    ).read()
+                    emoji[name] = await client.create_application_emoji(
+                        name=name, image=round_png(data)
+                    )
+                    created += 1
+                except discord.HTTPException as error:
+                    print(f"no picture for {s['user_id']}: {error.status}")
 
         starts_at = int(time.time()) + 2 * 3600
         if args.balanced:
