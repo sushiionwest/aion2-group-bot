@@ -121,7 +121,6 @@
   "event.save_failed": "Un problème est survenu à l'enregistrement de l'événement — réessaie.",
   "event.created": "Événement créé dans {channel} — {link}",
   "event.thread_intro": "💬 Discussion pour **{title}** — coordonnez-vous ici !",
-  "event.thread_moved": "📌 L'annonce d'inscription de cette sortie a été déplacée : {link}",
   "events.none": "Aucun événement prévu pour l'instant. Lance le tien avec `/event` !",
   "events.title": "📅 Événements à venir",
   "events.no_time": "sans horaire",

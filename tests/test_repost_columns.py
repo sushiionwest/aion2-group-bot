@@ -120,7 +120,7 @@ def _sent_buttons(event, signups):
         await deliver_event_post(send, event, signups, {}, "en", first=True)
 
     asyncio.run(go())
-    return [c for c in sent[0]["view"].children]
+    return [c for c in sent[0]["view"].walk_children() if getattr(c, "custom_id", None)]
 
 
 def test_the_role_buttons_show_live_counts_in_column_order():
@@ -350,16 +350,16 @@ def test_a_known_embed_post_never_falls_back_to_a_card():
         _deliver(action, layout_card=False)
 
 
-def test_an_unknown_message_falls_back_to_the_card_only_when_discord_says_400():
+def test_an_unknown_message_gets_the_card_and_the_embed_only_on_a_400():
     calls = []
 
-    async def refuses_embed(**kwargs):
+    async def refuses_card(**kwargs):
         calls.append(kwargs)
-        if "embed" in kwargs:
+        if "embed" not in kwargs:
             raise _http_error(400)
 
-    _deliver(refuses_embed, layout_card=None)
-    assert [("embed" in c) for c in calls] == [True, False]
+    _deliver(refuses_card, layout_card=None)
+    assert [("embed" in c) for c in calls] == [False, True]
 
     async def missing(**_kwargs):
         raise _http_error(404)
@@ -576,7 +576,7 @@ def _client(db, channel, fetched=None):
     )
 
 
-def test_reposting_moves_everything_to_a_column_post_and_pings_nobody(tmp_path):
+def test_reposting_moves_everything_to_a_card_quietly(tmp_path):
     thread = _Thread()
     channel = _Channel(thread)
 
@@ -592,28 +592,31 @@ def test_reposting_moves_everything_to_a_column_post_and_pings_nobody(tmp_path):
     message = result.message
     assert message is channel.new and result.old_deleted is True
     (sent,) = channel.sent
-    assert sent["content"] is None
-    assert sent["silent"] is True  # no notification either
+    assert sent["silent"] is True  # no notification
     mentions = sent["allowed_mentions"]
     assert not (mentions.everyone or mentions.users or mentions.roles)
-    assert len(sent["embed"].fields) == 3  # the three role columns
-    assert _row_ids(sent["view"]) == [
-        ["aion2:tank", "aion2:heal", "aion2:dps", "aion2:leave", "aion2:staff"]
+    assert isinstance(sent["view"], EventLayoutView) and "embed" not in sent
+    ids = [
+        c.custom_id
+        for c in sent["view"].walk_children()
+        if getattr(c, "custom_id", None)
+    ]
+    assert ids == [
+        "aion2:tank",
+        "aion2:heal",
+        "aion2:dps",
+        "aion2:leave",
+        "aion2:staff",
     ]
     assert old == (None, [], [])
     assert new[1] == before[1] and new[2] == before[2]
-    assert channel.deleted == [OLD_ID]  # the old card is gone
-    # The new post is redrawn once at the end, as an embed, to pick up anyone
-    # who joined or left while the move was under way.
+    assert channel.deleted == [OLD_ID]  # the old post is gone
+    # Redrawn once at the end, as a card, to pick up anyone who joined or left
+    # while the move was under way.
     ((edited_id, edit),) = channel.edits
-    assert edited_id == NEW_ID and "embed" in edit
-    # One thread per event: the old chat is told where the sign-up went.
-    assert channel.threads_opened == []
-    ((note, kwargs),) = thread.notes
-    assert message.jump_url in note
-    quiet = kwargs["allowed_mentions"]
-    assert not (quiet.everyone or quiet.users or quiet.roles)
-    assert kwargs["silent"] is True
+    assert edited_id == NEW_ID and isinstance(edit["view"], EventLayoutView)
+    # Quiet: nothing posted in the thread, no new thread opened.
+    assert thread.notes == [] and channel.threads_opened == []
 
 
 def test_the_old_post_is_deleted_only_after_the_event_has_left_it(tmp_path):
@@ -680,31 +683,6 @@ def test_an_event_closed_while_it_was_being_reposted_stays_closed(tmp_path):
     assert channel.new.deleted is True and OLD_ID not in channel.deleted
 
 
-def test_an_event_that_never_had_a_thread_gets_one_on_its_new_post(tmp_path):
-    channel = _Channel(thread=None)
-
-    async def scenario(db):
-        await _seed(db)
-        await actions.repost_event(_client(db, channel), await db.get_event(OLD_ID))
-
-    _db(tmp_path, scenario)
-    assert len(channel.threads_opened) == 1
-
-
-def test_an_archived_thread_is_left_asleep(tmp_path):
-    archived = _Thread(archived=True)
-    channel = _Channel(thread=None)
-
-    async def scenario(db):
-        await _seed(db)
-        await actions.repost_event(
-            _client(db, channel, fetched=archived), await db.get_event(OLD_ID)
-        )
-
-    _db(tmp_path, scenario)
-    assert archived.notes == [] and channel.threads_opened == []
-
-
 def test_a_failed_move_takes_the_new_post_down_and_keeps_the_old_one(tmp_path):
     channel = _Channel()
 
@@ -738,12 +716,12 @@ def test_a_closed_event_is_not_reposted(tmp_path):
 # ----- /redeploy: cards are reposted, column posts are refreshed in place -----
 
 
-def test_redeploy_reposts_cards_and_refreshes_everything_else(tmp_path, monkeypatch):
+def test_redeploy_reposts_column_posts_and_refreshes_cards(tmp_path, monkeypatch):
     flags = {
-        30: SimpleNamespace(components_v2=True),  # an older card
-        20: SimpleNamespace(components_v2=True),  # an older card, posted first
-        11: SimpleNamespace(components_v2=False),  # already a column post
-        40: SimpleNamespace(components_v2=True),  # a card whose run has started
+        30: SimpleNamespace(components_v2=False),  # a column post
+        20: SimpleNamespace(components_v2=False),  # a column post, posted first
+        11: SimpleNamespace(components_v2=True),  # already a card
+        40: SimpleNamespace(components_v2=False),  # a column post, run started
     }
     moved, refreshed, replies = [], [], []
 

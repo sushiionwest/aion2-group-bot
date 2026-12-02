@@ -503,8 +503,8 @@ class Panel(commands.Cog):
         await interaction.response.defer(ephemeral=True)
 
         # Redraw every open event with the current layout and buttons. A post
-        # made as a Components v2 card cannot be edited into the embed, so it
-        # is posted again and its sign-ups move with it. Oldest first, so the
+        # made as a column embed cannot be edited into the card, so it is
+        # posted again and its sign-ups move with it. Oldest first, so the
         # reposted events keep their order in the channel.
         events_done = 0
         events_moved = 0
@@ -522,7 +522,9 @@ class Panel(commands.Cog):
             started = event["starts_at"] is not None and event["starts_at"] < now
             try:
                 is_card = await post_is_card(channel, event["message_id"])
-                if is_card and not started:
+                # A post from the column-embed period cannot be edited into
+                # the card, so it is posted again; a card is redrawn in place.
+                if is_card is False and not started:
                     result = await repost_event(self.bot, event)
                     if result is None:
                         continue
