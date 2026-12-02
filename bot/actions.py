@@ -101,9 +101,10 @@ async def repost_event(client, event) -> "Reposted | None":
     """Replaces an event's message with a freshly posted one, keeping its data.
 
     For posts stuck in a layout Discord will not let the bot edit away (the
-    Components v2 cards): the event is posted again as the current embed, its
+    column embeds): the event is posted again as the current card, its
     sign-ups, waitlist order and check-in answers move to the new message, and
-    the old one is deleted. Nobody is pinged or notified. Returns None when
+    the old one is deleted. Nobody is pinged or notified, and nothing is
+    posted in the event's thread. Returns None when
     the event is gone or no longer open.
 
     Order matters. The new message goes out first and is taken down again if
@@ -176,46 +177,14 @@ async def repost_event(client, event) -> "Reposted | None":
             await refresh_event_message(client, moved)
         except discord.HTTPException:
             pass
-    await _carry_event_thread(client, channel, old_id, message, fresh["title"], lang)
+    # Quiet on purpose: nothing is posted in the event's thread and no new
+    # thread is opened. The old thread stays in the channel as it was.
     return Reposted(message, old_deleted)
 
 
 async def _delete_quietly(message) -> None:
     try:
         await message.delete()
-    except discord.HTTPException:
-        pass
-
-
-async def _carry_event_thread(
-    client, channel, old_id: int, message, title: str, lang: str
-) -> None:
-    """Keeps one discussion thread per event across a repost (best-effort).
-
-    A thread belongs to the message it was started from, so the old thread
-    cannot move to the new post. Opening a second one would split the chat, so
-    an existing thread is kept and told where the sign-up went; only an event
-    that never had a thread gets a new one.
-    """
-    guild = getattr(channel, "guild", None)
-    thread = guild.get_thread(old_id) if guild is not None else None
-    if thread is None:
-        try:
-            found = await client.fetch_channel(old_id)
-        except discord.HTTPException:
-            found = None
-        thread = found if isinstance(found, discord.Thread) else None
-    if thread is None:
-        await _open_event_thread(message, title, lang)
-        return
-    if thread.archived:
-        return  # a chat that went quiet is not woken up for a housekeeping note
-    try:
-        await thread.send(
-            i18n.t("event.thread_moved", lang, link=message.jump_url),
-            allowed_mentions=discord.AllowedMentions.none(),
-            silent=True,
-        )
     except discord.HTTPException:
         pass
 

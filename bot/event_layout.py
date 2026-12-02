@@ -21,7 +21,7 @@ from discord import ui
 
 from . import i18n, theme
 from .branding import ROSTER_BANNER_URL
-from .embeds import activity_emoji, seat_label
+from .embeds import _class_icon, activity_emoji, seat_label
 from .errors import ViewErrorMixin
 from .logic import ROLES, assign, role_slots, split_groups
 from .utils import app_emojis
@@ -58,9 +58,10 @@ def member_line(
     fallback_role_icon: bool = False,
     guild=None,
 ) -> str:
-    """One player line with Aion 2 class icon, mention, IGN, and class text."""
+    """One player: Aion 2 class icon (or the class in words), mention, IGN."""
     char_class = _row_get(signup, "char_class") or classes.get(signup["user_id"])
-    emblem = app_emojis.class_emoji(char_class, guild=guild)
+    # The server's own Aion 2 class icon; without one, the class in words.
+    emblem = _class_icon(char_class, guild)
     if not emblem and fallback_role_icon:
         emblem = app_emojis.role_emoji(signup["role"])
 
@@ -77,7 +78,7 @@ def member_line(
     display_name = _row_get(signup, "display_name") or ""
     if char_name and char_name.casefold() != display_name.casefold():
         parts.append(f"· {char_name}")
-    if char_class:
+    if char_class and not _class_icon(char_class, guild):
         parts.append(f"({char_class})")
     if role_suffix:
         parts.append(f"· {role_suffix}")
@@ -179,6 +180,56 @@ class EventLayoutView(ViewErrorMixin, ui.LayoutView):
             header_lines.append(i18n.t("signup.tap_to_join", lang))
         box.add_item(ui.TextDisplay("\n".join(header_lines)))
 
+        # All buttons together in one row, right under the header.
+        if open_event:
+            by_role = {role: [s for s in party if s["role"] == role] for role in ROLES}
+            action_row = ui.ActionRow()
+            for role in ROLES:
+                if slots is not None:
+                    free = max(0, slots[role] - len(by_role[role]))
+                    style = (
+                        _ROLE_STYLES[role]
+                        if free > 0
+                        else discord.ButtonStyle.secondary
+                    )
+                else:
+                    free = None
+                    style = (
+                        _ROLE_STYLES[role]
+                        if not full
+                        else discord.ButtonStyle.secondary
+                    )
+                action_row.add_item(
+                    _ActionButton(
+                        handler=(
+                            (lambda i, r=role: on_role(i, r))
+                            if on_role is not None
+                            else None
+                        ),
+                        label=_role_button_label(role, event["compo"], free, lang)[:80],
+                        emoji=app_emojis.role_emoji(role) or None,
+                        style=style,
+                        custom_id=f"aion2:{role}",
+                    )
+                )
+            action_row.add_item(
+                _ActionButton(
+                    handler=on_leave,
+                    label=i18n.t("signup.btn_leave", lang),
+                    style=discord.ButtonStyle.secondary,
+                    custom_id="aion2:leave",
+                )
+            )
+            action_row.add_item(
+                _ActionButton(
+                    handler=on_staff,
+                    emoji="⚙️",
+                    style=discord.ButtonStyle.secondary,
+                    custom_id="aion2:staff",
+                )
+            )
+            box.add_item(action_row)
+
         # ----- Action bar + Live Roster -----
         section_count = (
             len(ROLES) if slots is not None else (groups if groups > 1 else 1)
@@ -259,59 +310,6 @@ class EventLayoutView(ViewErrorMixin, ui.LayoutView):
             box.add_item(
                 ui.TextDisplay(truncate_field("\n".join(wait_lines), section_cap))
             )
-
-        # All buttons grouped together in one row at the bottom.
-        if open_event:
-            box.add_item(
-                ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small)
-            )
-            by_role = {role: [s for s in party if s["role"] == role] for role in ROLES}
-            action_row = ui.ActionRow()
-            for role in ROLES:
-                if slots is not None:
-                    free = max(0, slots[role] - len(by_role[role]))
-                    style = (
-                        _ROLE_STYLES[role]
-                        if free > 0
-                        else discord.ButtonStyle.secondary
-                    )
-                else:
-                    free = None
-                    style = (
-                        _ROLE_STYLES[role]
-                        if not full
-                        else discord.ButtonStyle.secondary
-                    )
-                action_row.add_item(
-                    _ActionButton(
-                        handler=(
-                            (lambda i, r=role: on_role(i, r))
-                            if on_role is not None
-                            else None
-                        ),
-                        label=_role_button_label(role, event["compo"], free, lang)[:80],
-                        emoji=app_emojis.role_emoji(role) or None,
-                        style=style,
-                        custom_id=f"aion2:{role}",
-                    )
-                )
-            action_row.add_item(
-                _ActionButton(
-                    handler=on_leave,
-                    label=i18n.t("signup.btn_leave", lang),
-                    style=discord.ButtonStyle.secondary,
-                    custom_id="aion2:leave",
-                )
-            )
-            action_row.add_item(
-                _ActionButton(
-                    handler=on_staff,
-                    emoji="⚙️",
-                    style=discord.ButtonStyle.secondary,
-                    custom_id="aion2:staff",
-                )
-            )
-            box.add_item(action_row)
 
         # ----- Footer: only how the event ended, if it did; no creator line -----
         if completed:

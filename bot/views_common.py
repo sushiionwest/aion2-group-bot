@@ -170,40 +170,44 @@ async def deliver_event_post(
     guild=None,
     layout_card: bool | None = None,
 ):
-    """Sends or edits an event post as a 3-column embed with one row of buttons.
+    """Sends or edits an event post as the sign-up card.
 
-    On `first=True` (creating a message with `channel.send`), sends the
-    3-column `build_event_embed` (Tank | Support/Heal | DPS) with the
-    `SignupView` buttons together underneath.
+    The card is full width: banner, title, the role buttons together in one
+    row (with Leave and ⚙️), then Tank / Support / DPS listed underneath
+    (`EventLayoutView`). On `first=True` it is sent as a new message.
 
-    On `first=False` (editing an existing message), updates that embed in
-    place. Posts made while the bot drew Components v2 cards cannot become
-    embeds (see `is_layout_card`), so those keep their card and have it
-    redrawn instead: straight away when `layout_card` is True, or after
-    Discord refuses the embed when the caller could not tell (None). `/redeploy`
-    replaces such cards with fresh embed posts.
+    On `first=False` the existing message is redrawn in the format it already
+    has: Discord fixes a message's format when it is created (see
+    `is_layout_card`), so posts made during the column-embed period keep
+    their embed until `/redeploy` reposts them as cards. `layout_card` says
+    which format the message has; when unknown (None) the card is tried
+    first and the embed only if Discord refuses it.
     """
     from .views import SignupView
 
     classes = classes or {}
-    embed = build_event_embed(event, signups, classes, lang, guild=guild)
+
+    def card():
+        return build_event_layout(
+            event,
+            signups,
+            classes,
+            lang,
+            other_runs=other_runs,
+            ping_mention=ping_role.mention if first and ping_role is not None else None,
+            guild=guild,
+        )
+
     if first:
-        content = ping_role.mention if ping_role is not None else None
         mentions = (
             discord.AllowedMentions(roles=[ping_role], everyone=ping_role.is_default())
             if ping_role is not None
             else discord.AllowedMentions.none()
         )
-        view = show_live_counts(SignupView(lang, event["compo"]), event, signups, lang)
-        sent = await action(
-            content=content,
-            embed=embed,
-            view=view,
-            allowed_mentions=mentions,
-        )
+        sent = await action(view=card(), allowed_mentions=mentions)
         sent_id = getattr(sent, "id", None)
         if sent_id is not None:
-            _POST_IS_CARD[sent_id] = False
+            _POST_IS_CARD[sent_id] = True
         return sent
 
     message_id = event["message_id"]
@@ -212,48 +216,42 @@ async def deliver_event_post(
     else:
         _POST_IS_CARD[message_id] = layout_card
 
-    async def redraw_card():
-        layout = build_event_layout(
-            event,
-            signups,
-            classes,
-            lang,
-            other_runs=other_runs,
-            guild=guild,
-        )
-        return await action(
-            view=layout, allowed_mentions=discord.AllowedMentions.none()
-        )
+    async def redraw_embed():
+        kwargs: dict = {
+            "embed": build_event_embed(event, signups, classes, lang, guild=guild)
+        }
+        if event["status"] != "open":
+            kwargs["view"] = None
+        elif fallback_view is not None:
+            kwargs["view"] = (
+                show_live_counts(fallback_view, event, signups, lang)
+                if isinstance(fallback_view, SignupView)
+                else fallback_view
+            )
+        return await action(**kwargs)
 
-    if layout_card:
-        return await redraw_card()
-
-    kwargs: dict = {"embed": embed}
-    if event["status"] != "open":
-        kwargs["view"] = None
-    elif fallback_view is not None:
-        kwargs["view"] = (
-            show_live_counts(fallback_view, event, signups, lang)
-            if isinstance(fallback_view, SignupView)
-            else fallback_view
-        )
+    if layout_card is False:
+        return await redraw_embed()
 
     try:
-        return await action(**kwargs)
+        result = await action(
+            view=card(), allowed_mentions=discord.AllowedMentions.none()
+        )
     except discord.HTTPException as err:
-        # Reached only for a message whose kind could not be found out. Only a
-        # 400 can mean "this message is a card": a missing message, missing
-        # permission or an outage would fail the same way again.
-        if layout_card is False or err.status != 400:
+        # Only a 400 can mean "this message is an embed post": a missing
+        # message, missing permission or an outage would fail the same way.
+        if layout_card or err.status != 400:
             raise
         log.warning(
-            "Discord refused the embed for event %s (%s); trying it as a card",
+            "Discord refused the card for event %s (%s); redrawing its embed",
             message_id,
             err,
         )
-        result = await redraw_card()
-        _POST_IS_CARD[message_id] = True
+        result = await redraw_embed()
+        _POST_IS_CARD[message_id] = False
         return result
+    _POST_IS_CARD[message_id] = True
+    return result
 
 
 async def refresh_event_message(client, event, *, include_view: bool = False) -> list:

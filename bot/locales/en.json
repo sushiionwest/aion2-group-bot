@@ -121,7 +121,6 @@
   "event.save_failed": "Something went wrong saving this event — please try again.",
   "event.created": "✨ Event created in {channel} — {link}",
   "event.thread_intro": "💬 Chat for **{title}** ₊˚⊹♡ plan your run here!",
-  "event.thread_moved": "📌 The sign-up post for this run moved: {link}",
   "events.none": "No events yet (｡•́︿•̀｡) Start your own with `/event`!",
   "events.title": "📅 Upcoming events ₊˚⊹♡",
   "events.no_time": "no time set",
