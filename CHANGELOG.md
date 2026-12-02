@@ -14,7 +14,7 @@ All notable changes to Kisk are documented here. The format follows
   roles with live counts ("Support · 2 open", grey once full), Leave, and ⚙️
   for the staff tools (Complete, Cancel, Edit, Manage queue). Waiting players
   appear under the role they picked, marked ⏳ with their place in line. The
-  header is the time in bold plus the officer's note led by **Note:**; the
+  header is the time in bold plus the officer's note led by 📌; the
   pink banner sits under the columns, and the "Created by" line is gone. A
   large open party (up to 25) flows into three columns instead of being cut
   off, and a long roster is tightened before anyone is hidden.

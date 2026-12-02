@@ -44,7 +44,7 @@ def test_the_header_is_the_time_and_the_officers_note_only():
     embed = build_event_embed(event, [signup(10, "tank")])
     assert embed.description == (
         "🕘 **<t:1800000000:F>** · <t:1800000000:R>\n"
-        "**Note:** Please do #character-register first\n"
+        "📌 Please do #character-register first\n"
         "Bring pots"
     )
     # The buttons already show the open seats, and the title's emoji the type.
@@ -58,9 +58,9 @@ def test_the_note_label_keeps_the_officers_own_formatting():
         return build_event_embed(event, []).description
 
     assert note("# Please do #character-register first\n- Chanters: Support") == (
-        "# **Note:** Please do #character-register first\n- Chanters: Support"
+        "# 📌 Please do #character-register first\n- Chanters: Support"
     )
-    assert note("- Gladiators tank first") == "**Note:**\n- Gladiators tank first"
+    assert note("- Gladiators tank first") == "📌\n- Gladiators tank first"
 
 
 def test_an_event_with_no_time_and_no_note_has_no_header_text():

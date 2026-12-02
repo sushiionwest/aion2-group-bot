@@ -20,7 +20,6 @@
   "event.completed_suffix": "All done 🎉",
   "event.footer_created_by": "Created by {name}{suffix}",
   "event.tap_below": "tap your role below 👇",
-  "event.note_label": "Note:",
   "language.set_confirm": "✅ Language set to **{language}**. I'll speak {language} on this server.",
   "language.auto_confirm": "✅ Language set to **Auto** — I'll follow this server's Discord language.",
   "adminrole.set_confirm": "✅ {role} is now treated as a Sushiiba admin.",

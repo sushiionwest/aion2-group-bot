@@ -265,14 +265,14 @@ def _waitlist_value(waitlist: list, classes: dict, event, guild, cap: int) -> st
     return _fit(render, cap)
 
 
-def _with_note_label(description: str, lang: str) -> list[str]:
-    """The officer's note, led by a bold "Note:".
+def _with_note_label(description: str, lang: str = "en") -> list[str]:
+    """The officer's note, led by a 📌.
 
-    The note is the officer's own Markdown, so the label goes where it keeps
-    that intact: inside a heading (`# Note: …`), on its own line before a
-    list or quote, otherwise at the start of the first line.
+    The note is the officer's own Markdown, so the pin goes where it keeps
+    that intact: inside a heading (`# 📌 …`), on its own line before a list
+    or quote, otherwise at the start of the first line.
     """
-    label = f"**{i18n.t('event.note_label', lang)}**"
+    label = "📌"
     lines = description.splitlines() or [""]
     first = lines[0]
     hashes = len(first) - len(first.lstrip("#"))
