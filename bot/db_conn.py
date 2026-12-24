@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sqlite3
 import time
 from collections import OrderedDict
@@ -28,9 +29,12 @@ log = logging.getLogger(__name__)
 K = TypeVar("K")
 V = TypeVar("V")
 
-# Run a background PASSIVE WAL checkpoint after this many commits or seconds.
+# Run a background PASSIVE WAL checkpoint after this many commits, this many
+# seconds under sustained load, or after this many idle seconds following writes
+# (so backups and abrupt VM preemptions never find stale hours-old WAL frames).
 _CHECKPOINT_COMMITS = 500
 _CHECKPOINT_INTERVAL_S = 60.0
+_IDLE_CHECKPOINT_DELAY_S = 5.0
 
 _READ_VERBS = frozenset({"SELECT", "PRAGMA", "EXPLAIN", "WITH"})
 
@@ -155,22 +159,62 @@ class FastConnection:
         self._on_external_write = on_external_write
         self._raw = sqlite3.connect(path, timeout=5.0)
         self._raw.row_factory = sqlite3.Row
+        self._wal_enabled = False
         self._commits_since_checkpoint = 0
         self._last_checkpoint = time.monotonic()
         self._checkpoint_task: asyncio.Task | None = None
+        self._idle_checkpoint_handle: asyncio.TimerHandle | None = None
         self._configure_pragmas()
 
     def _configure_pragmas(self) -> None:
         self._raw.execute("PRAGMA temp_store = MEMORY")
         self._raw.execute("PRAGMA cache_size = -32000")  # ~32 MB page cache
         self._raw.execute("PRAGMA busy_timeout = 5000")
-        if not self._is_memory:
-            self._raw.execute("PRAGMA journal_mode = WAL")
-            self._raw.execute("PRAGMA synchronous = NORMAL")
-            self._raw.execute("PRAGMA mmap_size = 268435456")  # 256 MB mmap
-            # Disable synchronous autocheckpoint so commits never block the loop;
-            # checkpoints are triggered off-thread via `_maybe_checkpoint`.
-            self._raw.execute("PRAGMA wal_autocheckpoint = 0")
+        if self._is_memory:
+            return
+        wanted_mode = os.getenv("DB_JOURNAL_MODE", "WAL").strip().upper()
+        if wanted_mode == "WAL":
+            try:
+                row = self._raw.execute("PRAGMA journal_mode = WAL").fetchone()
+                active = str(row[0]).lower() if row else ""
+                if active == "wal":
+                    self._wal_enabled = True
+                    self._raw.execute("PRAGMA synchronous = NORMAL")
+                    try:
+                        self._raw.execute("PRAGMA mmap_size = 268435456")  # 256 MB
+                    except sqlite3.OperationalError:
+                        log.warning(
+                            "SQLite mmap_size unsupported on this filesystem; "
+                            "continuing without mmap"
+                        )
+                    # Disable synchronous autocheckpoint so commits never stall
+                    # the loop; checkpoints run off-thread via `_maybe_checkpoint`.
+                    self._raw.execute("PRAGMA wal_autocheckpoint = 0")
+                    return
+            except sqlite3.OperationalError as exc:
+                log.warning(
+                    "SQLite WAL mode unavailable on %s (%s); falling back to DELETE "
+                    "journal mode (safe for GCS FUSE / NFS).",
+                    self.path,
+                    exc,
+                )
+        # Fallback or explicit non-WAL mode (e.g. GCS FUSE / Filestore / NFS):
+        # avoid WAL shared-memory locks and mmap to prevent disk I/O errors.
+        self._wal_enabled = False
+        fallback_mode = (
+            wanted_mode
+            if wanted_mode in ("DELETE", "TRUNCATE", "PERSIST")
+            else "DELETE"
+        )
+        try:
+            self._raw.execute(f"PRAGMA journal_mode = {fallback_mode}")
+        except sqlite3.OperationalError:
+            pass
+        self._raw.execute("PRAGMA synchronous = NORMAL")
+        try:
+            self._raw.execute("PRAGMA mmap_size = 0")
+        except sqlite3.OperationalError:
+            pass
 
     @property
     def row_factory(self):
@@ -199,7 +243,7 @@ class FastConnection:
         self._raw.rollback()
 
     def _note_commit(self) -> None:
-        if self._is_memory:
+        if self._is_memory or not self._wal_enabled:
             return
         self._commits_since_checkpoint += 1
         now = time.monotonic()
@@ -207,11 +251,38 @@ class FastConnection:
             self._commits_since_checkpoint >= _CHECKPOINT_COMMITS
             or (now - self._last_checkpoint) >= _CHECKPOINT_INTERVAL_S
         ):
+            self._cancel_idle_checkpoint()
             self._commits_since_checkpoint = 0
             self._last_checkpoint = now
             self._schedule_checkpoint()
+        else:
+            self._arm_idle_checkpoint()
+
+    def _cancel_idle_checkpoint(self) -> None:
+        if self._idle_checkpoint_handle is not None:
+            self._idle_checkpoint_handle.cancel()
+            self._idle_checkpoint_handle = None
+
+    def _arm_idle_checkpoint(self) -> None:
+        """Flushes WAL into the main DB file shortly after a burst goes quiet."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._cancel_idle_checkpoint()
+
+        def _fire() -> None:
+            self._idle_checkpoint_handle = None
+            if self._commits_since_checkpoint > 0:
+                self._commits_since_checkpoint = 0
+                self._last_checkpoint = time.monotonic()
+                self._schedule_checkpoint()
+
+        self._idle_checkpoint_handle = loop.call_later(_IDLE_CHECKPOINT_DELAY_S, _fire)
 
     def _schedule_checkpoint(self) -> None:
+        if not self._wal_enabled:
+            return
         if self._checkpoint_task is not None and not self._checkpoint_task.done():
             return
         try:
@@ -257,6 +328,7 @@ class FastConnection:
         self._raw.rollback()
 
     async def close(self) -> None:
+        self._cancel_idle_checkpoint()
         if self._checkpoint_task is not None and not self._checkpoint_task.done():
             try:
                 await self._checkpoint_task
@@ -264,8 +336,8 @@ class FastConnection:
                 pass
         try:
             self._raw.execute("PRAGMA optimize")
-            if not self._is_memory:
-                self._raw.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            if not self._is_memory and self._wal_enabled:
+                self._raw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except sqlite3.Error:
             pass
         self._raw.close()

@@ -685,5 +685,79 @@ def test_autofill_swaps_exact_order_and_scaling():
     assert len(set(ranking)) == 400
 
 
+def test_db_journal_mode_env_override_and_wal_truncate_on_close(tmp_path, monkeypatch):
+    async def go():
+        # GCS FUSE / NFS override: DELETE mode disables WAL & mmap safely.
+        monkeypatch.setenv("DB_JOURNAL_MODE", "DELETE")
+        p_del = str(tmp_path / "gcs_fuse.db")
+        db_del = Database(p_del)
+        await db_del.connect()
+        try:
+            mode = (await db_del.conn.execute_fetchall("PRAGMA journal_mode"))[0][0]
+            assert mode.lower() == "delete"
+            assert db_del.conn._wal_enabled is False
+            await _seed_event(db_del, 1)
+            assert (await db_del.get_event(1))["title"] == "Raid 1"
+        finally:
+            await db_del.close()
+
+        # Default WAL mode truncates the WAL file cleanly on close().
+        monkeypatch.delenv("DB_JOURNAL_MODE", raising=False)
+        p_wal = str(tmp_path / "gce_disk.db")
+        db_wal = Database(p_wal)
+        await db_wal.connect()
+        await _seed_event(db_wal, 2)
+        await db_wal.close()
+        wal_file = tmp_path / "gce_disk.db-wal"
+        assert not wal_file.exists() or wal_file.stat().st_size == 0
+
+    asyncio.run(go())
+
+
+def test_group_bot_setup_hook_skips_unchanged_sync_and_closes_cleanly(
+    tmp_path, monkeypatch
+):
+    from bot import config
+    from bot.main import GroupBot
+
+    db_file = tmp_path / "bot.db"
+    monkeypatch.setattr(config, "DB_PATH", str(db_file))
+    monkeypatch.setattr(config, "GUILD_ID", 0)
+    monkeypatch.delenv("FORCE_COMMAND_SYNC", raising=False)
+
+    async def go():
+        sync_calls = 0
+
+        async def run_boot():
+            nonlocal sync_calls
+            bot = GroupBot()
+            # Avoid connecting to Discord gateway; simulate initialized client.
+            bot._ready = asyncio.Event()
+
+            async def fake_emojis():
+                return []
+
+            async def fake_sync(*_a, **_kw):
+                nonlocal sync_calls
+                sync_calls += 1
+                return []
+
+            monkeypatch.setattr(bot, "fetch_application_emojis", fake_emojis)
+            monkeypatch.setattr(bot.tree, "sync", fake_sync)
+            await bot.setup_hook()
+            assert len(bot.cogs) >= 12
+            await bot.close()
+
+        await run_boot()
+        assert sync_calls == 1
+        assert (tmp_path / ".command_tree_sha256").is_file()
+
+        # Second startup with identical commands must skip Discord tree.sync().
+        await run_boot()
+        assert sync_calls == 1
+
+    asyncio.run(go())
+
+
 async def _noop(*_args, **_kwargs):
     return None
