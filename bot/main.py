@@ -90,7 +90,14 @@ class GroupBot(commands.Bot):
         return Path(config.DB_PATH).resolve().parent / ".command_tree_sha256"
 
     async def _command_tree_digest(self, guild: discord.Object | None) -> str:
-        payload = await self.tree._get_all_commands(guild=guild)
+        cmds = self.tree._get_all_commands(guild=guild)
+        translator = self.tree.translator
+        if translator is not None:
+            payload = [
+                await cmd.get_translated_payload(self.tree, translator) for cmd in cmds
+            ]
+        else:
+            payload = [cmd.to_dict(self.tree) for cmd in cmds]
         raw = json.dumps(
             {"guild": config.GUILD_ID, "commands": payload},
             sort_keys=True,
@@ -165,8 +172,10 @@ class GroupBot(commands.Bot):
         invalidate_guild_emoji_cache(guild.id)
 
     async def close(self):
-        await self.db.close()
+        # Unload cogs and cancel background schedulers before closing SQLite
+        # so SIGTERM shutdowns (GCE / Cloud Run / Docker) never hit a closed DB.
         await super().close()
+        await self.db.close()
 
 
 def main():
